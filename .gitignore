@@ -38,3 +38,4 @@ references/
 # HyperFrames per-project outputs/caches
 hyperframes/*/renders/
 hyperframes/*/.hyperframes/
+.agents/**/__pycache__/

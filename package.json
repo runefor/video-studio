@@ -11,7 +11,8 @@
     "sfx": "uv run python .agents/skills/sound-effects/scripts/sound_pass.py --manifest .agents/skills/sound-effects/sfx/manifest.json",
     "vedit": "node scripts/vedit.mjs",
     "lint": "eslint src",
-    "verify": "npm run typecheck && npm run lint"
+    "verify": "npm run typecheck && npm run lint",
+    "studio": "node scripts/studio.mjs"
   },
   "dependencies": {
     "@fontsource/noto-sans-kr": "5.3.1",
@@ -26,9 +27,14 @@
     "@types/react": "^18.3.12",
     "@types/react-dom": "^18.3.1",
     "eslint": "9.39.5",
+    "hyperframes": "0.9.106",
     "typescript": "^5.7.2"
   },
   "engines": {
-    "node": ">=20"
+    "node": ">=22"
+  },
+  "allowScripts": {
+    "esbuild@0.28.1": true,
+    "esbuild@0.28.2": true
   }
 }
