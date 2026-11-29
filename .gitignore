@@ -1,0 +1,40 @@
+node_modules/
+out/
+.remotion/
+dist/
+*.log
+.DS_Store
+Thumbs.db
+.venv/
+__pycache__/
+.venv-video-editing/
+docs/.bkit-memory.json
+docs/.pdca-status.json
+
+# --- Media & references stay local, never in git ---
+# Your references / source footage / stills
+references/
+# Every media file anywhere in the repo ...
+*.mp4
+*.mov
+*.webm
+*.mkv
+*.avi
+*.wav
+*.mp3
+*.m4a
+*.aac
+*.flac
+*.ogg
+*.jpg
+*.jpeg
+*.png
+*.gif
+*.webp
+*.psd
+*.exr
+# ... except assets that skills ship with (CC0 SFX library, study images, icons)
+!.agents/**
+# HyperFrames per-project outputs/caches
+hyperframes/*/renders/
+hyperframes/*/.hyperframes/

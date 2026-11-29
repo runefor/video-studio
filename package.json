@@ -1,0 +1,34 @@
+{
+  "name": "video-studio",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Reusable Remotion Cinema Video Studio",
+  "scripts": {
+    "dev": "remotion studio",
+    "typecheck": "tsc --noEmit",
+    "gen-audio:teaser-01": "node scripts/generate-teaser-01-audio.mjs",
+    "render:teaser-01": "remotion render Teaser01 out/teaser-01.mp4",
+    "sfx": "uv run python .agents/skills/sound-effects/scripts/sound_pass.py --manifest .agents/skills/sound-effects/sfx/manifest.json",
+    "vedit": "node scripts/vedit.mjs",
+    "lint": "eslint src",
+    "verify": "npm run typecheck && npm run lint"
+  },
+  "dependencies": {
+    "@fontsource/noto-sans-kr": "5.3.1",
+    "@fontsource/noto-serif-kr": "5.3.1",
+    "@remotion/cli": "^4.0.250",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "remotion": "^4.0.250"
+  },
+  "devDependencies": {
+    "@remotion/eslint-config-flat": "4.0.547",
+    "@types/react": "^18.3.12",
+    "@types/react-dom": "^18.3.1",
+    "eslint": "9.39.5",
+    "typescript": "^5.7.2"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

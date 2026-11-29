@@ -1,0 +1,15 @@
+[project]
+name = "video-studio-tools"
+version = "0.1.0"
+description = "Python tooling for video-studio agent skills (sound-effects)"
+requires-python = ">=3.10,<3.14"
+dependencies = [
+  "librosa>=0.10",
+  "soundfile>=0.12",
+  "numpy",
+  "scipy",
+  "matplotlib",
+]
+
+[tool.uv]
+package = false

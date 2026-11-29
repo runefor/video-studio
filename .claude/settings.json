@@ -1,0 +1,16 @@
+{
+  "extraKnownMarketplaces": {
+    "ffmpeg-skill": {
+      "source": {
+        "source": "github",
+        "repo": "kajisho5/ffmpeg-skill",
+        "sparsePaths": [
+          ".claude-plugin"
+        ]
+      }
+    }
+  },
+  "enabledPlugins": {
+    "ffmpeg-skill@ffmpeg-skill": true
+  }
+}
