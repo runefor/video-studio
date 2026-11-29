@@ -5,9 +5,10 @@ import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 
-const home = process.env.VIDEO_EDITING_HOME ?? "";
-if (!existsSync(resolve(home, "pyproject.toml"))) {
-  console.error(`video-editing not found at ${home} (set VIDEO_EDITING_HOME)`);
+const home = process.env.VIDEO_EDITING_HOME;
+const usage = "VIDEO_EDITING_HOME must point to a local checkout of the video-editing CLI repo.\nBash: export VIDEO_EDITING_HOME=/path/to/video-editing\nPowerShell: $env:VIDEO_EDITING_HOME=\"C:\\path\\to\\video-editing\"";
+if (!home || !existsSync(resolve(home, "pyproject.toml"))) {
+  console.error(usage);
   process.exit(2);
 }
 const env = { ...process.env, UV_PROJECT_ENVIRONMENT: resolve(".venv-video-editing") };

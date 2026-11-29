@@ -57,11 +57,12 @@ description: >-
 
 ## 4. 멀티 프로젝트 구조 규칙
 
-새 영상을 만들 때는 기존 `src/shared/` 엔진을 재사용하고 아래 경로만 추가합니다.
+새 영상을 만들 때는 기존 `src/shared/` 엔진을 재사용하고 아래 경로에 프로젝트를 추가합니다.
 
-- 자산: `public/<project-slug>/images/`, `public/<project-slug>/audio/`
-- 코드: `src/projects/<project-slug>/` (`config.ts`, `scenes/*.tsx`, `*Composition.tsx`)
-- 등록: `src/Root.tsx`의 `<Folder>` 안에 `<Composition>` 추가
+- 자산과 화면 문구: `public/<slug>/` (`copy.md`는 `| key | text |` 표)
+- 코드: `src/projects/<slug>/`의 `project.json`, `Compositions.tsx`, `copy-keys.ts`, `v1/`, `v2/` 등의 버전 폴더, 필요하면 `cues/`
+- 등록: `src/Root.tsx`에 프로젝트의 `<Folder>`와 `<Composition>` 추가
+- `project.json`: `{"default": "<variant>", "compositions": {"<variant>": "<CompositionId>", ...}}`
 
 ---
 

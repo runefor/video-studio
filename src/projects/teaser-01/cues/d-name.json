@@ -1,0 +1,5 @@
+[
+  {"t": 0.4, "type": "movement", "desc": "light sweep across opening line"},
+  {"t": 4.467, "type": "build_up", "dur": 2.6, "desc": "the two lines fall into each other"},
+  {"t": 7.067, "type": "reveal", "desc": "shared word lands on itself - title hit"}
+]

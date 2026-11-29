@@ -6,16 +6,18 @@ import {
   staticFile,
   useCurrentFrame,
 } from "remotion";
-import { CinematicText } from "../../../shared/CinematicText";
-import { CINEMA_EXPO_OUT, CINEMA_QUART_IN_OUT } from "../../../shared/easings";
-import { ParticlesCanvas } from "../../../shared/ParticlesCanvas";
-import { ASSETS, COPY, PALETTE, TIMELINE } from "../config";
+import { CinematicText } from "../../../../shared/CinematicText";
+import { CINEMA_EXPO_OUT, CINEMA_QUART_IN_OUT } from "../../../../shared/easings";
+import { ParticlesCanvas } from "../../../../shared/ParticlesCanvas";
+import { useCopy } from "../../../../shared/copy";
+import { ASSETS, PALETTE, TIMELINE } from "../config";
 
 // Local frame 47 inside Scene 4 = global frame 495 = exact 16.50s Boom in teaser-bgm.wav
 const BOOM_LOCAL_FRAME = 47;
 
 export const Scene4TitleCard: React.FC = () => {
   const frame = useCurrentFrame();
+  const copy = useCopy();
   const dur = TIMELINE.scene4.duration;
 
   // Ultra-slow majestic zoom-out
@@ -109,7 +111,7 @@ export const Scene4TitleCard: React.FC = () => {
 
       {/* Phase 1 (14.93s - 16.45s): Quiet anticipatory sub-copy */}
       <CinematicText
-        text={COPY.cut4Sub}
+        text={copy.sub}
         mode="rackFocus"
         startFrame={4}
         endFrame={BOOM_LOCAL_FRAME - 2}
@@ -140,7 +142,7 @@ export const Scene4TitleCard: React.FC = () => {
 
       {/* Phase 2 (16.50s - 20.00s): Solo wide-tracked main title */}
       <CinematicText
-        text={COPY.cut4Main}
+        text={`${copy.nameA} ${copy.nameB} ${copy.shared}`}
         mode="regalImpact"
         startFrame={BOOM_LOCAL_FRAME}
         endFrame={null}

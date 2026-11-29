@@ -6,8 +6,6 @@
   "scripts": {
     "dev": "remotion studio",
     "typecheck": "tsc --noEmit",
-    "gen-audio:teaser-01": "node scripts/generate-teaser-01-audio.mjs",
-    "render:teaser-01": "remotion render Teaser01 out/teaser-01.mp4",
     "sfx": "uv run python .agents/skills/sound-effects/scripts/sound_pass.py --manifest .agents/skills/sound-effects/sfx/manifest.json",
     "vedit": "node scripts/vedit.mjs",
     "lint": "eslint src",

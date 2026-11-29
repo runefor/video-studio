@@ -39,3 +39,9 @@ references/
 hyperframes/*/renders/
 hyperframes/*/.hyperframes/
 .agents/**/__pycache__/
+
+# Plans, briefs, prompt packs: personal/project info, local only (canonical copy lives in Notion)
+private/
+# On-screen copy (local source of truth; Notion holds a reference copy)
+public/**/copy.md
+.bkit/

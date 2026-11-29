@@ -1,0 +1,7 @@
+[
+  {"t": 0.8, "type": "movement", "desc": "light sweep across opening line"},
+  {"t": 6.35, "type": "build_up", "dur": 6.0, "desc": "climb accelerates into the cloud wall"},
+  {"t": 12.35, "type": "movement", "desc": "punch through the cloud wall (whiteout)"},
+  {"t": 14.67, "type": "reveal", "desc": "above the clouds, light opens after silence"},
+  {"t": 20.333, "type": "reveal", "desc": "name merge title hit"}
+]
