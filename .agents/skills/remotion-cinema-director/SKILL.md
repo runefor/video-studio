@@ -82,4 +82,5 @@ description: >-
 - **`ffmpeg-skill`** (플러그인, `.claude/settings.json`에 프로젝트 스코프로 등록): 렌더 후 후처리. 9:16 리프레임, 컷 편집, 자막 번인, 플랫폼별 export(`reels`/`shorts`/`youtube`)와 `check`. 항상 `probe` 먼저, `check`/`look`으로 검증.
 - **`video-editing-bridge`**: 실촬영 편집·Shotcut 프로젝트가 필요하면 사용자의 `video-editing` CLI(`npm run vedit`)로 넘깁니다. Shotcut용 렌더는 25fps.
 - **`motionmaxxing`**: 모션 QC (§2의 Anti-slop 근거).
+- **HyperFrames 스킬군** (`hyperframes` 등): `hyperframes/<slug>/` 프로젝트에만 적용합니다. 연출 원칙(§2 Anti-slop, §3 아트 디렉션, §5 QC Gate)은 엔진과 상관없이 그대로 적용하고, §1의 Remotion API 규칙은 HyperFrames 렌더 규칙으로 대체합니다.
 - 충돌 시 우선순위: **이 문서(연출·결정론 규칙) > 공식 Remotion 스킬 > 기타**. 예: 공식 스킬이 Studio 편집 가능 구조를 권해도 `Math.random()`·CSS 애니메이션 금지 규칙은 그대로 유지합니다.
