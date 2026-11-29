@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import { Buffer as NodeBuffer } from "node:buffer";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -10,7 +11,7 @@ const TOTAL_SAMPLES = Math.floor(SAMPLE_RATE * DURATION_SEC);
 
 const OUTPUT_PATH = path.resolve(
   __dirname,
-  "../public/teaser-01/audio/teaser-bgm.wav"
+  "../../../../public/teaser-01/audio/teaser-bgm.wav"
 );
 
 // Deterministic PRNG so audio texture is 100% reproducible
@@ -223,7 +224,7 @@ const gain = maxPeak > 0 ? 0.84 / maxPeak : 1;
 
 // Encode 16-bit stereo PCM WAV
 const dataByteLength = TOTAL_SAMPLES * NUM_CHANNELS * 2;
-const buffer = Buffer.alloc(44 + dataByteLength);
+const buffer = NodeBuffer.alloc(44 + dataByteLength);
 
 buffer.write("RIFF", 0);
 buffer.writeUInt32LE(36 + dataByteLength, 4);
@@ -250,6 +251,6 @@ for (let i = 0; i < TOTAL_SAMPLES; i++) {
 
 fs.mkdirSync(path.dirname(OUTPUT_PATH), { recursive: true });
 fs.writeFileSync(OUTPUT_PATH, buffer);
-console.log(
+globalThis.console.log(
   `Generated ${OUTPUT_PATH} (${(buffer.length / (1024 * 1024)).toFixed(2)} MB, peak norm gain=${gain.toFixed(3)})`
 );

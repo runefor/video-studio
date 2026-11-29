@@ -1,7 +1,7 @@
 import React from "react";
 import { AbsoluteFill, Audio, Sequence, staticFile } from "remotion";
-import { CinemaOverlays } from "../../shared/CinemaOverlays";
-import { useFontsReady } from "../../shared/useFontsReady";
+import { CinemaOverlays } from "../../../shared/CinemaOverlays";
+import { useFontsReady } from "../../../shared/useFontsReady";
 import { ASSETS, PALETTE, TIMELINE } from "./config";
 import { Scene1Awakening } from "./scenes/Scene1Awakening";
 import { Scene2Ascension } from "./scenes/Scene2Ascension";

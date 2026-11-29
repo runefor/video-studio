@@ -6,13 +6,15 @@ import {
   staticFile,
   useCurrentFrame,
 } from "remotion";
-import { CinematicText } from "../../../shared/CinematicText";
-import { CINEMA_EXPO_OUT } from "../../../shared/easings";
-import { ParticlesCanvas } from "../../../shared/ParticlesCanvas";
-import { ASSETS, COPY, PALETTE, TIMELINE } from "../config";
+import { CinematicText } from "../../../../shared/CinematicText";
+import { CINEMA_EXPO_OUT } from "../../../../shared/easings";
+import { ParticlesCanvas } from "../../../../shared/ParticlesCanvas";
+import { useCopy } from "../../../../shared/copy";
+import { ASSETS, PALETTE, TIMELINE } from "../config";
 
 export const Scene2Ascension: React.FC = () => {
   const frame = useCurrentFrame();
+  const copy = useCopy();
   const dur = TIMELINE.scene2.duration;
 
   // Vertical Crane-up movement (ascension concept)
@@ -80,7 +82,7 @@ export const Scene2Ascension: React.FC = () => {
       />
 
       <CinematicText
-        text={COPY.cut2}
+        text={copy.lineA}
         mode="maskRise"
         startFrame={22}
         endFrame={132}

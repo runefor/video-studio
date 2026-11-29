@@ -19,14 +19,6 @@ export const TIMELINE = {
   scene4: { from: 448, duration: 152 }, // 14.93s - 20.00s (boom at local 47 -> global 495 = 16.50s)
 } as const;
 
-export const COPY = {
-  cut1: "",
-  cut2: "",
-  cut3: "",
-  cut4Sub: "",
-  cut4Main: "",
-} as const;
-
 export const PALETTE = {
   obsidian: "#030407",
   champagneWhite: "#F5F0E6",

@@ -6,12 +6,14 @@ import {
   staticFile,
   useCurrentFrame,
 } from "remotion";
-import { CinematicText } from "../../../shared/CinematicText";
-import { TENSION_RAMP } from "../../../shared/easings";
-import { ASSETS, COPY, PALETTE, TIMELINE } from "../config";
+import { CinematicText } from "../../../../shared/CinematicText";
+import { TENSION_RAMP } from "../../../../shared/easings";
+import { useCopy } from "../../../../shared/copy";
+import { ASSETS, PALETTE, TIMELINE } from "../config";
 
 export const Scene3Eclipse: React.FC = () => {
   const frame = useCurrentFrame();
+  const copy = useCopy();
   const dur = TIMELINE.scene3.duration;
 
   // Steady orbital push-in toward the eclipse
@@ -104,7 +106,7 @@ export const Scene3Eclipse: React.FC = () => {
 
       {/* Crisp gravitational pull typography */}
       <CinematicText
-        text={COPY.cut3}
+        text={`${copy.lineB} ${copy.merge}`}
         mode="gravityPull"
         startFrame={18}
         endFrame={112}

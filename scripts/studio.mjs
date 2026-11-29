@@ -1,9 +1,9 @@
 // One entry point for every video engine in this repo. The engine is chosen by where the project lives:
-//   src/projects/<slug>/project.json  -> Remotion   ({ "composition": "<CompositionId>" })
+//   src/projects/<slug>/project.json  -> Remotion   ({ "default": "<variant>", "compositions": { ... } })
 //   hyperframes/<slug>/hyperframes.json -> HyperFrames
-// Usage: npm run studio -- list | new hyperframes <slug> [init args] | preview <slug> | render <slug> [engine args]
+// Usage: npm run studio -- list | new hyperframes <slug> [init args] | preview <slug> | render <slug> [variant] [engine args]
 import { spawnSync } from "node:child_process";
-import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 const ENGINES = {
@@ -14,7 +14,14 @@ const ENGINES = {
       return existsSync(f) ? JSON.parse(readFileSync(f, "utf8")) : null;
     },
     preview: (slug, p) => ["remotion", ["studio"]],
-    render: (slug, p, extra) => ["remotion", ["render", p.composition, `out/${slug}.mp4`, ...extra]],
+    render: (slug, p, extra) => {
+      const variants = p.compositions ?? {};
+      const requested = extra[0];
+      const variant = requested && Object.prototype.hasOwnProperty.call(variants, requested) ? requested : p.default;
+      const engineArgs = requested && Object.prototype.hasOwnProperty.call(variants, requested) ? extra.slice(1) : extra;
+      mkdirSync(join("out", slug), { recursive: true });
+      return ["remotion", ["render", variants[variant], `out/${slug}/${variant}.mp4`, ...engineArgs]];
+    },
   },
   hyperframes: {
     dir: "hyperframes",
@@ -46,7 +53,17 @@ const [cmd, a, b, ...rest] = process.argv.slice(2);
 if (cmd === "list") {
   for (const [name, e] of Object.entries(ENGINES)) {
     const slugs = existsSync(e.dir) ? readdirSync(e.dir).filter((s) => e.find(s)) : [];
-    console.log(`${name.padEnd(12)} ${slugs.join("  ") || "-"}`);
+    if (name === "remotion") {
+      for (const slug of slugs) {
+        const project = e.find(slug);
+        const variants = Object.entries(project.compositions ?? {})
+          .map(([key, id]) => `${key} -> ${id}`)
+          .join(", ");
+        console.log(`${name.padEnd(12)} ${slug}  ${variants || "-"}`);
+      }
+    } else {
+      console.log(`${name.padEnd(12)} ${slugs.join("  ") || "-"}`);
+    }
   }
 } else if (cmd === "new" && a === "hyperframes" && b) {
   if (Object.values(ENGINES).some((e) => e.find(b))) {
@@ -65,12 +82,12 @@ if (cmd === "list") {
   }
   process.exit(r.status ?? 1);
 } else if (cmd === "new" && a === "remotion" && b) {
-  console.log(`Remotion projects are hand-registered:\n  1. src/projects/${b}/ (+ project.json {"composition":"<Id>"})\n  2. <Composition id="<Id>"> in src/Root.tsx\n  3. assets in public/${b}/ (git-ignored)`);
+  console.log(`Remotion projects are hand-registered:\n  1. src/projects/${b}/ (+ project.json with variants)\n  2. <XxxCompositions /> in src/Root.tsx\n  3. assets in public/${b}/ (git-ignored)`);
 } else if ((cmd === "preview" || cmd === "render") && a) {
   const [name, p] = locate(a);
   const [bin, args] = ENGINES[name][cmd](a, p, [b, ...rest].filter(Boolean));
   run(bin, args);
 } else {
-  console.log("usage: npm run studio -- list | new <hyperframes|remotion> <slug> [args] | preview <slug> | render <slug> [args]");
+  console.log("usage: npm run studio -- list | new <hyperframes|remotion> <slug> [args] | preview <slug> | render <slug> [variant] [engine args]");
   process.exit(cmd ? 2 : 0);
 }

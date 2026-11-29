@@ -9,22 +9,23 @@ description: >-
 
 # video-editing bridge
 
-The user's repo `$VIDEO_EDITING_HOME` (`VIDEO_EDITING_HOME`) is the editing backend.
-video-studio **makes** finished motion videos (Remotion MP4). video-editing **edits** footage into a
+The user's `video-editing` CLI repo at `$VIDEO_EDITING_HOME` is the editing backend. Set
+`VIDEO_EDITING_HOME` to that local checkout; no default path is assumed.
+video-studio **makes** finished motion videos (Remotion MP4). `video-editing` **edits** footage into a
 verified Shotcut timeline. Do not reimplement its job here.
 
 ## How to run
 
 Always via the wrapper from the video-studio root (isolated env `.venv-video-editing`; never touch
-the video-editing checkout's own `.venv`):
+the `video-editing` checkout's own `.venv`):
 
 ```
 npm run vedit -- <subcommand> ... --json
 ```
 
-Target manifests live in that repo; pass them as absolute paths:
-- Windows: `$VIDEO_EDITING_HOME/tests/fixtures/shotcut/26.8.1-windows/target.json`
-  (Shotcut 26.8.1, profile **1280x720 @ 25 fps**, extended timeline/effects qualified)
+Target manifests live in that repo. Pass them as paths rooted at the environment variable:
+- `$VIDEO_EDITING_HOME/tests/fixtures/shotcut/<version>-<os>/target.json`
+  (example: `26.8.1-windows`, profile **1280x720 @ 25 fps**, extended timeline/effects qualified)
 
 ## Rules (from that repo's contract, not negotiable here)
 
@@ -39,16 +40,16 @@ Target manifests live in that repo; pass them as absolute paths:
 4. Output dirs must not exist yet (`build-*`, `motion render` stage atomically). Put them under
    `out/<slug>-edit/`.
 5. Sources: absolute paths + `sha256`. Media is never modified.
-6. Changing a contract = change parser + tests **in the video-editing repo**, following its `AGENTS.md`
+6. Changing a contract = change parser + tests **in the `video-editing` repo**, following its `AGENTS.md`
    (Conventional Commits, `uv run dev verify`). Don't patch it from here.
 
 ## Flow
 
 ```
-npm run vedit -- env-report --target-manifest <target> --json        # Shotcut install matches?
+npm run vedit -- env-report --target-manifest $VIDEO_EDITING_HOME/tests/fixtures/shotcut/<version>-<os>/target.json --json
 npm run vedit -- validate-edl <edl.json> --json
-npm run vedit -- build-mlt <edl.json> --output-dir out/<slug>-edit/bundle --target-manifest <target>
-npm run vedit -- verify-mlt <edl.json> out/<slug>-edit/bundle --target-manifest <target> --json
+npm run vedit -- build-mlt <edl.json> --output-dir out/<slug>-edit/bundle --target-manifest $VIDEO_EDITING_HOME/tests/fixtures/shotcut/<version>-<os>/target.json
+npm run vedit -- verify-mlt <edl.json> out/<slug>-edit/bundle --target-manifest $VIDEO_EDITING_HOME/tests/fixtures/shotcut/<version>-<os>/target.json --json
 ```
 
 Overlays: `motion` (templates `title`, `lower-third`, `callout`, `logo-bumper`, ProRes 4444 alpha) +
