@@ -11,7 +11,7 @@ const TOTAL_SAMPLES = Math.floor(SAMPLE_RATE * DURATION_SEC);
 
 const OUTPUT_PATH = path.resolve(
   __dirname,
-  "../../../../public/teaser-01/audio/teaser-bgm.wav"
+  "../../../../public/teaser-01/audio/teaser-bgm-action.wav"
 );
 
 // Deterministic PRNG so audio texture is 100% reproducible
@@ -57,6 +57,18 @@ for (let i = 0; i < TOTAL_SAMPLES; i++) {
 
   let sampleL = 0;
   let sampleR = 0;
+
+  // Action-trailer pulse. A restrained, deterministic kick grid gives the
+  // score forward motion while leaving the dialogue/title frequencies clear.
+  const beat = (t - 0.25) % 0.5;
+  const kick = beat >= 0 ? Math.exp(-beat * 28) * Math.sin(2 * Math.PI * (48 + 18 * Math.exp(-beat * 14)) * beat) : 0;
+  const lowImpact = beat >= 0 ? Math.exp(-beat * 18) * 0.22 : 0;
+  const pulseWindow = t < 14.3 ? 1 : 0;
+  sampleL += (kick * 0.28 + lowImpact * 1.35) * pulseWindow;
+  sampleR += (kick * 0.28 + lowImpact * 1.35) * pulseWindow;
+  const hat = beat >= 0 ? Math.exp(-beat * 62) * rng() * 0.08 : 0;
+  sampleL += hat * pulseWindow;
+  sampleR += hat * pulseWindow;
 
   // ------------------------------------------------------------
   // 1. Cut 1 (0.00s - 4.50s): Deep obsidian sub-bass drone
@@ -109,6 +121,12 @@ for (let i = 0; i < TOTAL_SAMPLES; i++) {
 
     sampleL += (bass + padL + pulse + lpL * 0.5 * rise) * env * 0.68;
     sampleR += (bass + padR + pulse + lpR * 0.5 * rise) * env * 0.68;
+
+    // Short brass-like fifth stabs accent the ascent without becoming a melody.
+    const stabT = (t - 4.5) % 1.0;
+    const stab = stabT >= 0 ? Math.exp(-stabT * 9) * (0.17 + 0.15 * rise) : 0;
+    sampleL += (Math.sin(2 * Math.PI * 146.83 * t) + Math.sin(2 * Math.PI * 220 * t)) * stab;
+    sampleR += (Math.sin(2 * Math.PI * 147.15 * t + 0.3) + Math.sin(2 * Math.PI * 220.4 * t + 0.2)) * stab;
   }
 
   // ------------------------------------------------------------

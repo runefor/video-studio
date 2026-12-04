@@ -52,7 +52,7 @@ export const ConceptD: React.FC = () => {
       <Sequence from={D.day[0]} durationInFrames={D.day[1] - D.day[0]} premountFor={15}>
         <Haze />
         <SweepBeam start={6} frames={46} />
-        <SweepLine text={copy.day} start={6} sweepFrames={46} fs={64} />
+        <SweepLine text={copy.day} start={6} sweepFrames={46} y={-70} fs={76} />
       </Sequence>
       <Sequence from={D.beat[0]} durationInFrames={D.beat[1] - D.beat[0]}>
         <Black />

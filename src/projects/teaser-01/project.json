@@ -1,9 +1,11 @@
 {
-  "default": "a",
+  "default": "s",
   "compositions": {
     "v1": "Teaser01",
     "a": "T01-A-Convergence",
     "b": "T01-B-Ascension",
-    "d": "T01-D-Name"
+    "d": "T01-D-Name",
+    "h": "T01-H-Human",
+    "s": "T01-S-Short"
   }
 }

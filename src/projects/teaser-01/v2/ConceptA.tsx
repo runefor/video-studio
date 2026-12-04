@@ -1,5 +1,5 @@
 import React from "react";
-import { AbsoluteFill, Easing, Img, Sequence, staticFile, useCurrentFrame } from "remotion";
+import { AbsoluteFill, Audio, Easing, Img, Sequence, staticFile, useCurrentFrame } from "remotion";
 import { CinemaOverlays } from "../../../shared/CinemaOverlays";
 import { ParticlesCanvas } from "../../../shared/ParticlesCanvas";
 import { useCopy } from "../../../shared/copy";
@@ -84,7 +84,7 @@ const CloseUp: React.FC<{ rgb: string; r: number; dur: number; text?: string; le
         <Orb x={W * (0.5 + ox)} y={H * 0.42} r={r} rgb={rgb} power={flicker} streak={0.5} />
         <ParticlesCanvas mode="drift" count={36} opacity={0.4} colorRgb={rgb} seedOffset={left ? 2 : 5} />
       </AbsoluteFill>
-      {text ? <FocusLine text={text} start={8} end={dur} x={W * ox} y={250} fs={60} /> : null}
+      {text ? <FocusLine text={text} start={8} end={dur} x={W * ox} y={110} fs={72} /> : null}
     </AbsoluteFill>
   );
 };
@@ -104,7 +104,7 @@ const RingShot: React.FC = () => {
         <Horizon from={A.ring[0]} />
         <Corona x={W / 2} y={H * 0.42} r={150} power={power} bead={bead} rot={f * 0.08} />
       </AbsoluteFill>
-      <FocusLine text={copy.sub} start={110} end={dur} y={300} fs={46} weight={300} tracking={0.32} />
+      <FocusLine text={copy.sub} start={110} end={dur} y={130} fs={56} weight={300} tracking={0.32} />
       <AbsoluteFill style={{ backgroundColor: "#FFF8EC", opacity: flash }} />
     </AbsoluteFill>
   );
@@ -130,17 +130,37 @@ const TitleShot: React.FC = () => {
 
 const seq = (r: readonly [number, number]) => ({ from: r[0], durationInFrames: r[1] - r[0] });
 
+/** A short optical bridge keeps adjacent shots from feeling like unrelated hard cuts. */
+const CutBridges: React.FC = () => {
+  const f = useCurrentFrame();
+  const boundaries = [A.second[0], A.c1[0], A.c2[0], A.c3[0], A.c4[0], A.c5[0], A.c6[0], A.merge[0], A.ring[0], A.title[0]];
+  const distance = Math.min(...boundaries.map((b) => Math.abs(f - b)));
+  const opacity = lerp(distance, [0, 8, 14], [0.18, 0.07, 0]);
+  return (
+    <AbsoluteFill
+      style={{
+        pointerEvents: "none",
+        background: "radial-gradient(ellipse at 50% 46%, rgba(255,238,205,0.9) 0%, rgba(214,170,96,0.22) 18%, rgba(0,0,0,0) 58%)",
+        mixBlendMode: "screen",
+        opacity,
+        filter: "blur(8px)",
+      }}
+    />
+  );
+};
+
 export const ConceptA: React.FC = () => {
   const copy = useCopy();
   useFontsReady();
   return (
     <AbsoluteFill style={{ backgroundColor: "#000" }}>
+      <Audio src={staticFile("teaser-01/audio/teaser-bgm-action.wav")} />
       <Sequence {...seq(A.open)} premountFor={15}>
         <Wide from={A.open[0]} horizon={false} />
       </Sequence>
       <Sequence {...seq(A.second)} premountFor={15}>
         <Wide from={A.second[0]} horizon={false} />
-        <SweepLine text={copy.day} start={22} sweepFrames={40} y={330} fs={52} />
+        <SweepLine text={copy.day} start={22} sweepFrames={40} y={120} fs={64} />
       </Sequence>
       <Sequence {...seq(A.c1)} premountFor={15}>
         <Wide from={A.c1[0]} />
@@ -172,6 +192,7 @@ export const ConceptA: React.FC = () => {
       <Sequence {...seq(A.title)} premountFor={15}>
         <TitleShot />
       </Sequence>
+      <CutBridges />
       <CinemaOverlays letterboxHeight={138} grainOpacity={0.05} />
     </AbsoluteFill>
   );
@@ -186,7 +207,7 @@ const MergeShot: React.FC = () => {
   return (
     <AbsoluteFill>
       <Wide from={A.merge[0]} shake={shake} />
-      <FocusLine text={copy.merge} start={18} end={dur - 4} y={300} fs={54} tracking={0.5} />
+      <FocusLine text={copy.merge} start={18} end={dur - 4} y={120} fs={66} tracking={0.5} />
       <AbsoluteFill style={{ backgroundColor: "#FFF8EC", opacity: white }} />
     </AbsoluteFill>
   );
