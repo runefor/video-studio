@@ -14,6 +14,7 @@ export const TeaserComposition: React.FC = () => {
   return (
     <AbsoluteFill style={{ backgroundColor: PALETTE.obsidian }}>
       <Audio src={staticFile(ASSETS.audio)} />
+      <Audio src={staticFile("teaser-01/audio/teaser-bgm-frontlift.wav")} />
 
       <Sequence
         from={TIMELINE.scene1.from}

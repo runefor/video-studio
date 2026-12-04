@@ -93,7 +93,7 @@ export const SweepLine: React.FC<{
   end = 1e9,
   x = 0,
   y = 0,
-  fs = 58,
+  fs = 68,
   weight = 400,
   sweepFrames = 42,
   color = C.champagne,
@@ -147,7 +147,7 @@ export const FocusLine: React.FC<{
   color?: string;
   font?: string;
   tracking?: number;
-}> = ({ text, start, end = 1e9, x = 0, y = 0, fs = 52, weight = 400, color = C.champagne, font = SERIF, tracking = 0.22 }) => {
+}> = ({ text, start, end = 1e9, x = 0, y = 0, fs = 62, weight = 400, color = C.champagne, font = SERIF, tracking = 0.22 }) => {
   const f = useCurrentFrame();
   if (f < start || f >= end) return null;
   const t = f - start;
@@ -192,7 +192,7 @@ const syllables = (t: string) => [...t.replace(/ /g, "")];
 export const NameMerge: React.FC<{ withCopy?: boolean; tagline?: boolean; fs?: number; dur: number }> = ({
   withCopy = false,
   tagline = false,
-  fs = 112,
+  fs = 128,
   dur,
 }) => {
   const f = useCurrentFrame();

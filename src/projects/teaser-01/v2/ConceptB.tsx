@@ -110,16 +110,24 @@ export const ConceptB: React.FC = () => {
   return (
     <AbsoluteFill style={{ backgroundColor: "#000" }}>
       <Climb />
-      <SweepLine text={copy.day} start={24} end={116} y={-230} fs={56} />
-      <FocusLine text={copy.lineA} start={150} end={262} x={-300} y={-40} fs={60} />
-      <FocusLine text={`${copy.lineB} ${copy.merge}`} start={282} end={348} x={180} y={60} fs={60} />
+      <SweepLine text={copy.day} start={24} end={116} y={-300} fs={68} />
+      <FocusLine text={copy.lineA} start={150} end={262} x={-300} y={-130} fs={72} />
+      <FocusLine text={`${copy.lineB} ${copy.merge}`} start={282} end={348} x={180} y={-30} fs={72} />
       <Sequence from={B.silence[0]} durationInFrames={B.silence[1] - B.silence[0]}>
         <Black />
       </Sequence>
-      <FocusLine text={copy.sub} start={B.sub} end={B.title[0] - 4} y={250} fs={46} weight={300} tracking={0.32} />
+      <FocusLine text={copy.sub} start={B.sub} end={B.title[0] - 4} y={120} fs={56} weight={300} tracking={0.32} />
       <Sequence from={B.title[0]} durationInFrames={B.title[1] - B.title[0]} premountFor={15}>
         <NameMerge dur={B.title[1] - B.title[0]} />
       </Sequence>
+      <AbsoluteFill
+        style={{
+          pointerEvents: "none",
+          background: "radial-gradient(ellipse at 50% 42%, rgba(255,238,205,0.22) 0%, rgba(0,0,0,0) 58%)",
+          opacity: lerp(useCurrentFrame(), [B.silence[1], B.silence[1] + 14], [0.12, 0]),
+          mixBlendMode: "screen",
+        }}
+      />
       <CinemaOverlays letterboxHeight={138} grainOpacity={0.05} />
     </AbsoluteFill>
   );
