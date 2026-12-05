@@ -1,6 +1,8 @@
-import { closeSync, existsSync, openSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { basename, join, resolve } from "node:path";
 import { validateCopy, validatePlan } from "../src/prompt/plan.mjs";
+import { stageMedia } from "./media-folder.mjs";
+import { editScene } from "./history.mjs";
 import { formatCopyTable, parseCopyTable } from "../src/shared/copy-table.mjs";
 
 const locations = {
@@ -50,7 +52,7 @@ export function isTaken(slug) {
 
 export const readJSON = (file) => JSON.parse(readFileSync(file, "utf8"));
 
-export function createProject(brief, engine, requestedSlug) {
+export function createProject(brief, engine, requestedSlug, media = []) {
   if (requestedSlug !== undefined) checkPromptSlug(requestedSlug);
   mkdirSync("private", {recursive: true});
   mkdirSync("public", {recursive: true});
@@ -72,15 +74,20 @@ export function createProject(brief, engine, requestedSlug) {
       mkdirSync(assets);
       createdAssets = true;
       const copy = {};
-      const scenes = brief.scenes.map(({title, body, frames, technique}, i) => {
+      const scenes = brief.scenes.map(({title, body, ...shot}, i) => {
         const key = `scene-${i + 1}`;
-        copy[key] = title;
+        if (title !== undefined) copy[key] = title;
         if (body) copy[key + "-body"] = body;
-        return {title: key, ...(body && {body: key + "-body"}), frames, ...(technique !== undefined && {technique})};
+        return {...shot, ...(title !== undefined && {title: key}), ...(body && {body: key + "-body"})};
       });
       const plan = {...brief, scenes, engine, slug};
       validatePlan(plan);
       validateCopy(plan, copy);
+      if (media.length) {
+        stageMedia(media, assets);
+        const inventory = media.map(({source, ...entry}) => ({...entry, name: basename(source)}));
+        writeFileSync(join(dir, "media.json"), JSON.stringify(inventory, null, 2) + "\n");
+      }
       writeFileSync(join(assets, "copy.md"), formatCopyTable(copy));
       const file = join(dir, "video.json");
       writeFileSync(file + ".tmp", JSON.stringify(plan, null, 2) + "\n");
@@ -94,14 +101,13 @@ export function createProject(brief, engine, requestedSlug) {
   }
 }
 
-export function loadProject(project) {
-  const plan = readJSON(project.file);
+export function loadProject(project, plan = readJSON(project.file)) {
   if (plan.slug !== project.slug) throw new Error(`video.json slug must match its directory: ${project.slug}`);
   validatePlan(plan);
   const assetsDir = resolve("public", project.slug);
   const copy = parseCopyTable(readFileSync(join(assetsDir, "copy.md"), "utf8"));
   validateCopy(plan, copy);
-  for (const path of [plan.music, plan.voiceover, ...plan.scenes.flatMap(scene => [scene.image, scene.video])]) {
+  for (const path of [plan.logo, plan.music, plan.voiceover, ...plan.scenes.flatMap(scene => [scene.image, scene.video])]) {
     if (path && !statSync(join(assetsDir, path), {throwIfNoEntry: false})?.isFile()) {
       throw new Error(`Missing media: public/${project.slug}/${path}`);
     }
@@ -110,27 +116,5 @@ export function loadProject(project) {
 }
 
 export function setSceneTechnique(project, number, technique) {
-  if (project.kind !== "prompt") throw new Error("장면별 기법은 프롬프트로 만든 프로젝트에서 선택할 수 있습니다.");
-  const file = project.file;
-  const lock = file + ".lock";
-  const fd = openSync(lock, "wx", 0o600);
-  try {
-    try {
-      const plan = readJSON(file);
-      validatePlan(plan);
-      if (!Number.isSafeInteger(number) || number < 1 || number > plan.scenes.length) {
-        throw new Error(`장면 번호는 1부터 ${plan.scenes.length}까지입니다.`);
-      }
-      if (technique === "default") delete plan.scenes[number - 1].technique;
-      else plan.scenes[number - 1].technique = technique;
-      validatePlan(plan);
-      writeFileSync(fd, JSON.stringify(plan, null, 2) + "\n");
-    } finally {
-      closeSync(fd);
-    }
-    renameSync(lock, file);
-  } catch (error) {
-    rmSync(lock, {force: true});
-    throw error;
-  }
+  editScene(project, number, {technique, compare: false});
 }

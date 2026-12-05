@@ -16,6 +16,7 @@ Assets live in `public/<slug>/` (Remotion) or inside the HyperFrames project. Fo
 
 ## Entry points
 
+- When the user supplies a media folder, use `node scripts/studio.mjs make "<brief>" --media "<folder>"`. This creates a purpose-based storyboard and renders A/B previews. Send the comparison page or both playable clips; run `choose <slug> <a|b> --id <id>` once they select. Selection renders the full video and emits a mobile review. Use `edit` for a targeted duration/camera change, `undo` to restore the previous plan, and render to update the final MP4. Keep all personal inputs/outputs local. Full examples in README.
 - `node scripts/studio.mjs make "<brief>"` creates a neutral project and renders it locally. Use `--draft` to edit first. Turn an open-ended request into concise scene copy before rendering. Preserve supplied facts. Save all screen text in `public/<slug>/copy.md`. Adjust per-scene frame counts, media, optional music/voiceover and style in `private/<slug>/video.json`. Run `preview <slug>` for QC, then `render <slug> [--engine ffmpeg|hyperframes|remotion]`. Prompt outputs are `out/<slug>/<engine>.mp4`.
 - `npm run studio -- list | new hyperframes <slug> | preview <slug> | render <slug> [variant]` also handles native Remotion and HyperFrames projects. Native Remotion renders go to `out/<slug>/<variant>.mp4` and HyperFrames to `out/<slug>.mp4`.
 - `npm run dev` — Remotion Studio preview.
