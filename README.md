@@ -36,7 +36,7 @@ node scripts/studio.mjs render video-01
 
 ## 첫 영상 만들기
 
-Node.js 22 이상과 `drawtext`, `libx264`가 포함된 FFmpeg를 준비합니다. 한글 영상에는 Noto Sans/Serif CJK KR 등 한글 글꼴이 필요합니다. 시스템에 설치하거나 `VIDEO_STUDIO_FONT`로 글꼴 파일 경로를 지정하세요. 아래 명령은 npm 패키지 설치와 API 키 없이 실행할 수 있습니다.
+Node.js 22 이상과 `drawtext`, `libx264`가 포함된 FFmpeg를 준비합니다. 한글 영상에는 Noto Sans/Serif CJK KR 등 한글 글꼴이 필요합니다. Windows에서는 시스템 글꼴 폴더의 Noto Sans/Serif KR, 맑은 고딕 또는 바탕을 사용합니다. 다른 글꼴을 쓰려면 `VIDEO_STUDIO_FONT`로 글꼴 파일 경로를 지정하세요. 아래 명령은 npm 패키지 설치와 API 키 없이 실행할 수 있습니다.
 
 ```sh
 node scripts/studio.mjs make "12초 세로 릴스, 문구: 첫눈이 내린다. 밤거리가 빛난다."
