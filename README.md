@@ -2,6 +2,10 @@
 
 코드로 시네마틱 티저와 모션그래픽을 제작하는 멀티 엔진 스튜디오입니다. Remotion 4는 React 기반 영상을, HyperFrames는 HTML/GSAP 기반 영상을 렌더링합니다.
 
+## Remotion 라이선스
+
+이 스튜디오는 Remotion을 지원합니다. Remotion의 무료 라이선스는 개인과 3명 이하의 조직 또는 팀에 적용되며, 조건에 따라 상업적 사용도 허용합니다. 무료 라이선스 대상이 아닌 조직은 Remotion의 별도 라이선스가 필요합니다. 이 저장소는 Remotion 라이선스를 부여하지 않으므로, 사용 전에 [Remotion 라이선스 및 가격](https://www.remotion.dev/docs/license/pricing)과 [라이선스 FAQ](https://www.remotion.dev/docs/license/faq)를 확인하세요.
+
 ## 준비물
 
 - Node.js 22 이상
