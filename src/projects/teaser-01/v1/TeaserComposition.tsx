@@ -1,62 +1,28 @@
 import React from "react";
-import { AbsoluteFill, Audio, Sequence, staticFile } from "remotion";
-import { CinemaOverlays } from "../../../shared/CinemaOverlays";
-import { useFontsReady } from "../../../shared/useFontsReady";
+import { AbsoluteFill, Sequence } from "remotion";
+import { CinemaStage } from "../../../shared/CinemaStage";
 import { ASSETS, PALETTE, TIMELINE } from "./config";
 import { Scene1Awakening } from "./scenes/Scene1Awakening";
 import { Scene2Ascension } from "./scenes/Scene2Ascension";
 import { Scene3Eclipse } from "./scenes/Scene3Eclipse";
 import { Scene4TitleCard } from "./scenes/Scene4TitleCard";
 
-export const TeaserComposition: React.FC = () => {
-  useFontsReady();
+const SilenceDrop = () => <AbsoluteFill style={{ backgroundColor: "#000000" }} />;
 
-  return (
-    <AbsoluteFill style={{ backgroundColor: PALETTE.obsidian }}>
-      <Audio src={staticFile(ASSETS.audio)} />
-      <Audio src={staticFile("teaser-01/audio/teaser-bgm-frontlift.wav")} />
+const shots = [
+  [TIMELINE.scene1, Scene1Awakening, 15],
+  [TIMELINE.scene2, Scene2Ascension, 15],
+  [TIMELINE.scene3, Scene3Eclipse, 15],
+  [TIMELINE.silenceDrop, SilenceDrop, undefined],
+  [TIMELINE.scene4, Scene4TitleCard, 15],
+] as const;
 
-      <Sequence
-        from={TIMELINE.scene1.from}
-        durationInFrames={TIMELINE.scene1.duration}
-        premountFor={15}
-      >
-        <Scene1Awakening />
+export const TeaserComposition: React.FC = () => (
+  <CinemaStage backgroundColor={PALETTE.obsidian} tracks={[ASSETS.audio, "teaser-01/audio/teaser-bgm-frontlift.wav"]}>
+    {shots.map(([{ from, duration }, Scene, premountFor]) => (
+      <Sequence key={from} from={from} durationInFrames={duration} premountFor={premountFor}>
+        <Scene />
       </Sequence>
-
-      <Sequence
-        from={TIMELINE.scene2.from}
-        durationInFrames={TIMELINE.scene2.duration}
-        premountFor={15}
-      >
-        <Scene2Ascension />
-      </Sequence>
-
-      <Sequence
-        from={TIMELINE.scene3.from}
-        durationInFrames={TIMELINE.scene3.duration}
-        premountFor={15}
-      >
-        <Scene3Eclipse />
-      </Sequence>
-
-      {/* Pure pitch-black Silence Drop (frames 432..448 / 0.53s) */}
-      <Sequence
-        from={TIMELINE.silenceDrop.from}
-        durationInFrames={TIMELINE.silenceDrop.duration}
-      >
-        <AbsoluteFill style={{ backgroundColor: "#000000" }} />
-      </Sequence>
-
-      <Sequence
-        from={TIMELINE.scene4.from}
-        durationInFrames={TIMELINE.scene4.duration}
-        premountFor={15}
-      >
-        <Scene4TitleCard />
-      </Sequence>
-
-      <CinemaOverlays letterboxHeight={138} grainOpacity={0.05} />
-    </AbsoluteFill>
-  );
-};
+    ))}
+  </CinemaStage>
+);

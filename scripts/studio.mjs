@@ -1,93 +1,130 @@
-// One entry point for every video engine in this repo. The engine is chosen by where the project lives:
-//   src/projects/<slug>/project.json  -> Remotion   ({ "default": "<variant>", "compositions": { ... } })
-//   hyperframes/<slug>/hyperframes.json -> HyperFrames
-// Usage: npm run studio -- list | new hyperframes <slug> [init args] | preview <slug> | render <slug> [variant] [engine args]
-import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { parseArgs } from "node:util";
+import { recommendTechniques } from "../src/prompt/techniques.mjs";
+import { planBrief } from "./brief.mjs";
+import { runEngine } from "./engine.mjs";
+import { createProject, findProject, isTaken, listProjects, loadProject, readJSON, setSceneTechnique } from "./projects.mjs";
 
-const ENGINES = {
-  remotion: {
-    dir: "src/projects",
-    find: (slug) => {
-      const f = join("src/projects", slug, "project.json");
-      return existsSync(f) ? JSON.parse(readFileSync(f, "utf8")) : null;
-    },
-    preview: (slug, p) => ["remotion", ["studio"]],
-    render: (slug, p, extra) => {
-      const variants = p.compositions ?? {};
-      const requested = extra[0];
-      const variant = requested && Object.prototype.hasOwnProperty.call(variants, requested) ? requested : p.default;
-      const engineArgs = requested && Object.prototype.hasOwnProperty.call(variants, requested) ? extra.slice(1) : extra;
-      mkdirSync(join("out", slug), { recursive: true });
-      return ["remotion", ["render", variants[variant], `out/${slug}/${variant}.mp4`, ...engineArgs]];
-    },
-  },
-  hyperframes: {
-    dir: "hyperframes",
-    find: (slug) => (existsSync(join("hyperframes", slug, "hyperframes.json")) ? {} : null),
-    preview: (slug) => ["hyperframes", ["preview", join("hyperframes", slug)]],
-    render: (slug, p, extra) => ["hyperframes", ["render", join("hyperframes", slug), "-o", `out/${slug}.mp4`, ...extra]],
-  },
-};
-
-// Usage data stays off unless the user opts in (set HYPERFRAMES_NO_TELEMETRY=0 to allow).
-const env = { HYPERFRAMES_NO_TELEMETRY: "1", ...process.env };
-const run = (bin, args) => {
-  const r = spawnSync("npx", ["--no-install", bin, ...args], { stdio: "inherit", env, shell: true });
-  process.exit(r.status ?? 1);
-};
-const locate = (slug) => {
-  const hits = Object.entries(ENGINES).flatMap(([name, e]) => {
-    const p = e.find(slug);
-    return p ? [[name, p]] : [];
-  });
-  if (hits.length !== 1) {
-    console.error(hits.length ? `"${slug}" exists in several engines: ${hits.map((h) => h[0]).join(", ")}` : `no project "${slug}" (try: npm run studio -- list)`);
-    process.exit(2);
-  }
-  return hits[0];
-};
-
-const [cmd, a, b, ...rest] = process.argv.slice(2);
-if (cmd === "list") {
-  for (const [name, e] of Object.entries(ENGINES)) {
-    const slugs = existsSync(e.dir) ? readdirSync(e.dir).filter((s) => e.find(s)) : [];
-    if (name === "remotion") {
-      for (const slug of slugs) {
-        const project = e.find(slug);
-        const variants = Object.entries(project.compositions ?? {})
-          .map(([key, id]) => `${key} -> ${id}`)
-          .join(", ");
-        console.log(`${name.padEnd(12)} ${slug}  ${variants || "-"}`);
-      }
-    } else {
-      console.log(`${name.padEnd(12)} ${slugs.join("  ") || "-"}`);
-    }
-  }
-} else if (cmd === "new" && a === "hyperframes" && b) {
-  if (Object.values(ENGINES).some((e) => e.find(b))) {
-    console.error(`"${b}" already exists`);
-    process.exit(2);
-  }
-  const r = spawnSync("npx", ["--no-install", "hyperframes", "init", join("hyperframes", b), "--non-interactive", "--skip-skills", ...rest], { stdio: "inherit", env, shell: true });
-  if (r.status === 0) {
-    // Pin the per-project scripts to the repo's locked CLI instead of `npx hyperframes@x`.
-    const pkg = join("hyperframes", b, "package.json");
-    if (existsSync(pkg)) {
-      const j = JSON.parse(readFileSync(pkg, "utf8"));
-      j.scripts = { dev: "hyperframes preview", check: "hyperframes check", render: "hyperframes render" };
-      writeFileSync(pkg, JSON.stringify(j, null, 2) + "\n");
-    }
-  }
-  process.exit(r.status ?? 1);
-} else if (cmd === "new" && a === "remotion" && b) {
-  console.log(`Remotion projects are hand-registered:\n  1. src/projects/${b}/ (+ project.json with variants)\n  2. <XxxCompositions /> in src/Root.tsx\n  3. assets in public/${b}/ (git-ignored)`);
-} else if ((cmd === "preview" || cmd === "render") && a) {
-  const [name, p] = locate(a);
-  const [bin, args] = ENGINES[name][cmd](a, p, [b, ...rest].filter(Boolean));
-  run(bin, args);
-} else {
-  console.log("usage: npm run studio -- list | new <hyperframes|remotion> <slug> [args] | preview <slug> | render <slug> [variant] [engine args]");
-  process.exit(cmd ? 2 : 0);
+const usage = `npm run studio -- make "프롬프트" [--engine ffmpeg|hyperframes|remotion] [--draft]
+                  make --file <brief.txt|-> [--slug video-01] [--format portrait|landscape|square]
+                       [--seconds 12] [--fps 25|30] [--style cinema|editorial|bold] [--technique <ID>]
+                  guide "[요청]" [--project <slug>] [--search <공개 검색어>] [--pin <URL>] [--board <ID>] [--offline] [--no-clips] [--json]
+                  apply <slug> <장면 번호> <locked|push-in|pull-back|pan-right|default>
+                  list | preview <slug> [--engine <engine>] | render <slug> [variant] [engine options]
+                  new hyperframes <slug> [init options] | new remotion <slug>`;
+const string = {type: "string"};
+function engineName(name = "ffmpeg") {
+  if (!["ffmpeg", "hyperframes", "remotion"].includes(name)) throw new Error(`Unknown engine: ${name}`);
+  return name;
 }
+
+async function runProject(project, cmd, args) {
+  const {slug, kind, file} = project;
+  if (kind === "hyperframes") {
+    const dir = dirname(file);
+    if (cmd === "preview") return runEngine(kind, ["preview", dir, ...args]);
+    mkdirSync("out", {recursive: true});
+    return runEngine(kind, ["render", dir, "-o", `out/${slug}.mp4`, ...args]);
+  }
+  if (kind === "remotion") {
+    if (cmd === "preview") return runEngine(kind, ["studio", ...args]);
+    const manifest = readJSON(file);
+    const variant = args[0] && !args[0].startsWith("-") ? args.shift() : manifest.default;
+    if (!Object.hasOwn(manifest.compositions, variant)) throw new Error(`Unknown variant: ${variant}. Run studio list.`);
+    mkdirSync(join("out", slug), {recursive: true});
+    return runEngine(kind, ["render", manifest.compositions[variant], `out/${slug}/${variant}.mp4`, ...args]);
+  }
+
+  // Consume our --engine option and pass native flags to the selected renderer unchanged.
+  const engineIndex = args.findIndex(arg => arg === "--engine" || arg.startsWith("--engine="));
+  let selected;
+  if (engineIndex !== -1) {
+    const arg = args[engineIndex];
+    selected = arg === "--engine" ? args.splice(engineIndex, 2)[1] : args.splice(engineIndex, 1)[0].slice(9);
+    if (!selected) throw new Error("--engine needs ffmpeg, hyperframes or remotion");
+  }
+  const inputs = loadProject(project);
+  const engine = engineName(selected ?? inputs.plan.engine);
+  const preview = cmd === "preview";
+  const output = resolve("out", slug, `${engine}${preview ? "-preview" : ""}.mp4`);
+  mkdirSync(dirname(output), {recursive: true});
+  if (engine === "ffmpeg") {
+    if (args.length) throw new Error("FFmpeg uses video.json for its render settings.");
+    const {renderFFmpeg} = await import("./render-ffmpeg.mjs");
+    await renderFFmpeg({...inputs, output, scale: preview ? 0.5 : 1});
+  } else if (engine === "hyperframes") {
+    const {renderHyperframes} = await import("./render-hyperframes.mjs");
+    await renderHyperframes({...inputs, output, preview, engineArgs: args});
+  } else {
+    const entry = "src/prompt/index.tsx";
+    const props = `--props=${file}`;
+    runEngine(engine, preview ? ["studio", entry, props, ...args] : ["render", entry, "PromptVideo", output, props, ...args]);
+  }
+  if (!preview || engine === "ffmpeg") console.log(output);
+}
+
+async function main([command, ...args]) {
+  if (!command || command === "help" || command === "--help") return console.log(usage);
+  if (command === "guide") {
+    if (args.includes("--help")) return console.log(usage);
+    return (await import("./guide.mjs")).guide(args);
+  }
+  if (command === "apply") {
+    if (args.length !== 3) throw new Error(usage);
+    const [slug, scene, technique] = args;
+    setSceneTechnique(findProject(slug), Number(scene), technique);
+    return console.log(`${slug} · 장면 ${scene} · ${technique}\n  npm run studio -- preview ${slug}`);
+  }
+  if (command === "make") {
+    const {values, positionals} = parseArgs({args, allowPositionals: true, options: {
+      slug: string, engine: string, file: string, seconds: string, format: string, fps: string, style: string, technique: string,
+      draft: {type: "boolean"}, help: {type: "boolean"},
+    }});
+    if (values.help) return console.log(usage);
+    if (values.file !== undefined && positionals.length) throw new Error("Supply a prompt or --file, one at a time.");
+    const prompt = values.file === undefined ? positionals.join(" ") : readFileSync(values.file === "-" ? 0 : values.file, "utf8");
+    const brief = planBrief(prompt, values);
+    if (values.technique !== undefined) {
+      for (const scene of brief.scenes) scene.technique = values.technique;
+    }
+    const project = createProject(brief, engineName(values.engine), values.slug);
+    console.log(`Project ${project.slug}\n  ${project.file}\n  public/${project.slug}/copy.md\n  npm run studio -- render ${project.slug}`);
+    const picks = recommendTechniques(prompt, 2).map(item => item.name);
+    console.log(`기법 후보 · ${picks.join(" / ")}\n  npm run studio -- guide --project ${project.slug}`);
+    if (!values.draft) await runProject(project, "render", []);
+    return;
+  }
+  if (command === "list") {
+    for (const {kind, slug, file} of listProjects()) {
+      const variants = kind === "remotion" ? Object.entries(readJSON(file).compositions).map(([key, id]) => `${key} -> ${id}`).join(", ") : "";
+      console.log(`${kind.padEnd(12)} ${slug}  ${variants}`.trimEnd());
+    }
+    return;
+  }
+  const [first, second, ...rest] = args;
+  if (command === "new" && second && ["hyperframes", "remotion"].includes(first)) {
+    if (isTaken(second)) throw new Error(`Project or local files already exist: ${second}`);
+    if (first === "remotion") {
+      return console.log(`For an editable prompt project: npm run studio -- make "..." --slug ${second} --engine remotion --draft\nFor custom React scenes: register src/projects/${second}/project.json and its compositions in src/Root.tsx.`);
+    }
+    const dir = join("hyperframes", second);
+    runEngine(first, ["init", dir, "--non-interactive", "--skip-skills", ...rest]);
+    const pkg = join(dir, "package.json");
+    if (existsSync(pkg)) {
+      const data = readJSON(pkg);
+      data.scripts = {dev: "hyperframes preview", check: "hyperframes check", render: "hyperframes render"};
+      writeFileSync(pkg, JSON.stringify(data, null, 2) + "\n");
+    }
+    return;
+  }
+  if (["preview", "render"].includes(command) && first) {
+    return runProject(findProject(first), command, args.slice(1));
+  }
+  throw new Error(usage);
+}
+main(process.argv.slice(2)).catch(error => {
+  const missingPackage = error.code === "MODULE_NOT_FOUND" || (error.code === "ENOENT" && error.path?.includes("node_modules"));
+  console.error(missingPackage ? `Run npm ci to install the local browser engines and fonts.\n${error.message}` : error.message);
+  process.exitCode = error.exitCode ?? 2;
+});

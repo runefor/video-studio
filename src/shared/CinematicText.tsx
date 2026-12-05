@@ -1,6 +1,7 @@
 import React from "react";
-import { interpolate, useCurrentFrame } from "remotion";
+import { useCurrentFrame } from "remotion";
 import {
+  lerp,
   CINEMA_EXPO_OUT,
   CINEMA_QUART_IN_OUT,
   IMPACT_SNAP,
@@ -75,99 +76,36 @@ export const CinematicText: React.FC<CinematicTextProps> = ({
   // Exit fade only when endFrame is explicitly set
   const exitOpacity =
     endFrame !== null
-      ? interpolate(frame, [endFrame - 16, endFrame], [1, 0], {
-          extrapolateLeft: "clamp",
-          extrapolateRight: "clamp",
-          easing: CINEMA_QUART_IN_OUT,
-        })
+      ? lerp(frame, [endFrame - 16, endFrame], [1, 0], CINEMA_QUART_IN_OUT)
       : 1;
 
   if (mode === "rackFocus") {
-    opacity =
-      interpolate(localT, [0, 22], [0, 1], {
-        extrapolateLeft: "clamp",
-        extrapolateRight: "clamp",
-        easing: CINEMA_EXPO_OUT,
-      }) * exitOpacity;
-    blurPx = interpolate(localT, [0, 26], [14, 0], {
-      extrapolateLeft: "clamp",
-      extrapolateRight: "clamp",
-      easing: CINEMA_EXPO_OUT,
-    });
+    opacity = lerp(localT, [0, 22], [0, 1], CINEMA_EXPO_OUT);
+    blurPx = lerp(localT, [0, 26], [14, 0], CINEMA_EXPO_OUT);
     if (endFrame !== null) {
-      blurPx += interpolate(frame, [endFrame - 14, endFrame], [0, 8], {
-        extrapolateLeft: "clamp",
-        extrapolateRight: "clamp",
-      });
+      blurPx += lerp(frame, [endFrame - 14, endFrame], [0, 8]);
     }
-    scale = interpolate(localT, [0, duration], [1.03, 1.0], {
-      extrapolateLeft: "clamp",
-      extrapolateRight: "clamp",
-    });
+    scale = lerp(localT, [0, duration], [1.03, 1.0]);
   } else if (mode === "maskRise") {
-    opacity =
-      interpolate(localT, [0, 14], [0, 1], {
-        extrapolateLeft: "clamp",
-        extrapolateRight: "clamp",
-      }) * exitOpacity;
-    const riseProgress = interpolate(localT, [0, 28], [0, 1], {
-      extrapolateLeft: "clamp",
-      extrapolateRight: "clamp",
-      easing: CINEMA_EXPO_OUT,
-    });
+    opacity = lerp(localT, [0, 14], [0, 1]);
+    const riseProgress = lerp(localT, [0, 28], [0, 1], CINEMA_EXPO_OUT);
     translateY = offsetY + (1 - riseProgress) * 38;
     const insetBottom = (1 - riseProgress) * 100;
     clipPath = `inset(0% 0% ${insetBottom.toFixed(2)}% 0%)`;
   } else if (mode === "gravityPull") {
-    opacity =
-      interpolate(localT, [0, 18], [0, 1], {
-        extrapolateLeft: "clamp",
-        extrapolateRight: "clamp",
-        easing: CINEMA_EXPO_OUT,
-      }) * exitOpacity;
-    blurPx = interpolate(localT, [0, 16], [6, 0], {
-      extrapolateLeft: "clamp",
-      extrapolateRight: "clamp",
-      easing: CINEMA_EXPO_OUT,
-    });
-    scale = interpolate(localT, [0, duration], [1.06, 0.98], {
-      extrapolateLeft: "clamp",
-      extrapolateRight: "clamp",
-    });
+    opacity = lerp(localT, [0, 18], [0, 1], CINEMA_EXPO_OUT);
+    blurPx = lerp(localT, [0, 16], [6, 0], CINEMA_EXPO_OUT);
+    scale = lerp(localT, [0, duration], [1.06, 0.98]);
   } else if (mode === "regalImpact") {
-    opacity =
-      interpolate(localT, [0, 12], [0, 1], {
-        extrapolateLeft: "clamp",
-        extrapolateRight: "clamp",
-        easing: IMPACT_SNAP,
-      }) * exitOpacity;
-    scale = interpolate(localT, [0, 18, duration], [1.09, 1.0, 0.985], {
-      extrapolateLeft: "clamp",
-      extrapolateRight: "clamp",
-      easing: REGAL_SETTLE,
-    });
-    blurPx = interpolate(localT, [0, 10], [5, 0], {
-      extrapolateLeft: "clamp",
-      extrapolateRight: "clamp",
-    });
+    opacity = lerp(localT, [0, 12], [0, 1], IMPACT_SNAP);
+    scale = lerp(localT, [0, 18, duration], [1.09, 1.0, 0.985], REGAL_SETTLE);
+    blurPx = lerp(localT, [0, 10], [5, 0]);
   }
 
-  const letterSpacingEm = interpolate(
-    localT,
-    [0, duration],
-    [trackingFrom, trackingTo],
-    {
-      extrapolateLeft: "clamp",
-      extrapolateRight: "clamp",
-    }
-  );
+  const letterSpacingEm = lerp(localT, [0, duration], [trackingFrom, trackingTo]);
 
   // Subtle light sweep sheen position across the text
-  const sweepPos = interpolate(localT, [12, 72], [-30, 130], {
-    extrapolateLeft: "clamp",
-    extrapolateRight: "clamp",
-    easing: CINEMA_QUART_IN_OUT,
-  });
+  const sweepPos = lerp(localT, [12, 72], [-30, 130], CINEMA_QUART_IN_OUT);
 
   const textStyle: React.CSSProperties = {
     fontFamily: resolvedFont,
@@ -209,7 +147,7 @@ export const CinematicText: React.FC<CinematicTextProps> = ({
         justifyContent: "center",
         alignItems: "center",
         transform: `translateY(calc(-50% + ${translateY.toFixed(2)}px)) scale(${scale.toFixed(4)})`,
-        opacity,
+        opacity: opacity * exitOpacity,
         filter: blurPx > 0.05 ? `blur(${blurPx.toFixed(2)}px)` : undefined,
         clipPath,
         pointerEvents: "none",
