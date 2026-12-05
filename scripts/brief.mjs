@@ -22,7 +22,7 @@ function choice(name, value, rules, instructions, fallback) {
   return selected;
 }
 
-const duration = /(-?\d+(?:\.\d+)?)[\s-]*(초(?:짜리|간|로)?|분(?:짜리|간|으로)?|seconds?\b|secs?\b|s\b|minutes?\b|mins?\b)/i;
+const duration = /(?<![\d.])(?<!(?:\d|한|두|세|네|열)\s*시\s*)(-?\d+(?:\.\d+)?)[\s-]*(초(?:짜리|간|로)?|분(?:짜리|간|으로)?|seconds?\b|secs?\b|s\b|minutes?\b|mins?\b)/i;
 const frameRate = /(\d+(?:\.\d+)?)\s*fps\b/i;
 
 // An explicit caption can mention an aspect ratio, time or style as part of its text.
@@ -81,21 +81,23 @@ function sceneTitles(text, literal) {
   return titles;
 }
 
-export function planBrief(prompt, options = {}) {
-  if (typeof prompt !== 'string' || !prompt.trim()) throw new Error('Enter a topic or on-screen copy.');
+export function planBrief(prompt, options = {}, defaults = {}) {
+  if (typeof prompt !== 'string' || (!prompt.trim() && !defaults.mediaOnly)) throw new Error('Enter a topic or on-screen copy.');
   const {instructions, copy} = readBrief(prompt.trim());
   const titles = sceneTitles(copy ?? removeDirections(instructions), copy !== undefined);
+  if (!titles.length && defaults.mediaOnly) titles.push(undefined);
   if (!titles.length) throw new Error('Add a subject or write the on-screen text after "문구:" or "copy:".');
-  const format = choice('format', options.format, formats, instructions, term(shortVideo, 'i').test(instructions) ? 'portrait' : 'landscape');
-  const style = choice('style', options.style, styles, instructions, 'cinema');
+  const format = choice('format', options.format, formats, instructions, term(shortVideo, 'i').test(instructions) ? 'portrait' : (defaults.format ?? 'landscape'));
+  const style = choice('style', options.style, styles, instructions, defaults.style ?? 'cinema');
   const fps = Number(options.fps ?? frameRate.exec(instructions)?.[1] ?? 30);
   if (![25, 30].includes(fps)) throw new Error('fps must be 25 or 30');
   const match = duration.exec(instructions);
-  const inferred = match ? Number(match[1]) * (/^(분|min)/i.test(match[2]) ? 60 : 1) : Math.min(300, titles.length * 4);
+  const defaultSeconds = titles.length === 1 ? (defaults.seconds ?? 4) : Math.min(300, Math.max(defaults.seconds ?? 0, titles.length * 4));
+  const inferred = match ? Number(match[1]) * (/^(분|min)/i.test(match[2]) ? 60 : 1) : defaultSeconds;
   const seconds = Number(options.seconds ?? inferred);
   if (!Number.isFinite(seconds) || seconds < 1 || seconds > 300) throw new Error('seconds must be between 1 and 300');
   const frames = Math.round(seconds * fps);
   if (titles.length > frames) throw new Error('Too many scenes for this duration.');
   const boundary = index => Math.round(frames * index / titles.length);
-  return {format, style, fps, scenes: titles.map((title, i) => ({title, frames: boundary(i + 1) - boundary(i)}))};
+  return {format, style, fps, scenes: titles.map((title, i) => ({...(title && {title}), frames: boundary(i + 1) - boundary(i)}))};
 }
