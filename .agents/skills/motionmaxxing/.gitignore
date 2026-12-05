@@ -1,5 +1,6 @@
 # dependencies and OS noise
 node_modules/
+runtime/hero3d/vendor/dist/
 .DS_Store
 __pycache__/
 *.pyc

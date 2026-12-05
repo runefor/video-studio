@@ -2,23 +2,27 @@
   "name": "video-studio",
   "version": "1.0.0",
   "private": true,
-  "description": "Reusable Remotion Cinema Video Studio",
+  "description": "Local FFmpeg, HyperFrames and Remotion video studio",
   "scripts": {
+    "postinstall": "node scripts/prepare-hero3d.mjs",
     "dev": "remotion studio",
     "typecheck": "tsc --noEmit",
     "sfx": "uv run python .agents/skills/sound-effects/scripts/sound_pass.py --manifest .agents/skills/sound-effects/sfx/manifest.json",
     "vedit": "node scripts/vedit.mjs",
-    "lint": "eslint src",
-    "verify": "npm run typecheck && npm run lint",
+    "lint": "eslint src scripts",
+    "test": "node --test scripts/*.test.mjs",
+    "verify": "npm run typecheck && npm run lint && npm test",
     "studio": "node scripts/studio.mjs"
   },
   "dependencies": {
     "@fontsource/noto-sans-kr": "5.3.1",
     "@fontsource/noto-serif-kr": "5.3.1",
-    "@remotion/cli": "^4.0.250",
+    "@remotion/cli": "4.0.547",
+    "opentype.js": "1.3.4",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
-    "remotion": "^4.0.250"
+    "remotion": "4.0.547",
+    "three": "0.186.1"
   },
   "devDependencies": {
     "@remotion/eslint-config-flat": "4.0.547",
