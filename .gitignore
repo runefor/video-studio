@@ -42,6 +42,6 @@ hyperframes/*/.hyperframes/
 
 # Plans, briefs, prompt packs: personal/project info, local only (canonical copy lives in Notion)
 private/
-# On-screen copy (local source of truth; Notion holds a reference copy)
-public/**/copy.md
+# Local source assets for a project (includes SVG, AVIF, opaque media filenames and copy.md).
+public/*/
 .bkit/

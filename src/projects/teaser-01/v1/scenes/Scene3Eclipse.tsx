@@ -1,13 +1,8 @@
 import React from "react";
-import {
-  AbsoluteFill,
-  Img,
-  interpolate,
-  staticFile,
-  useCurrentFrame,
-} from "remotion";
+import { useCurrentFrame } from "remotion";
+import { PhotoScene, LightLayer } from "./PhotoScene";
 import { CinematicText } from "../../../../shared/CinematicText";
-import { TENSION_RAMP } from "../../../../shared/easings";
+import { lerp, TENSION_RAMP } from "../../../../shared/easings";
 import { useCopy } from "../../../../shared/copy";
 import { ASSETS, PALETTE, TIMELINE } from "../config";
 
@@ -17,76 +12,35 @@ export const Scene3Eclipse: React.FC = () => {
   const dur = TIMELINE.scene3.duration;
 
   // Steady orbital push-in toward the eclipse
-  const scale = interpolate(frame, [0, dur], [1.0, 1.15], {
-    extrapolateLeft: "clamp",
-    extrapolateRight: "clamp",
-    easing: TENSION_RAMP,
-  });
+  const scale = lerp(frame, [0, dur], [1.0, 1.15], TENSION_RAMP);
 
   // Subtle high-tension micro-shake in the final 30 frames before impact cut
-  const shakeIntensity = interpolate(frame, [dur - 32, dur - 6], [0, 2.8], {
-    extrapolateLeft: "clamp",
-    extrapolateRight: "clamp",
-  });
+  const shakeIntensity = lerp(frame, [dur - 32, dur - 6], [0, 2.8]);
   const shakeX = Math.sin(frame * 1.9) * shakeIntensity;
   const shakeY = Math.cos(frame * 2.4) * shakeIntensity * 0.7;
 
   // Diamond-ring corona bloom at upper-right rim (climax frames 92..dur)
-  const coronaIntensity = interpolate(
-    frame,
-    [0, 88, 128, dur - 4],
-    [0.08, 0.22, 0.72, 1.0],
-    {
-      extrapolateLeft: "clamp",
-      extrapolateRight: "clamp",
-    }
-  );
+  const coronaIntensity = lerp(frame, [0, 88, 128, dur - 4], [0.08, 0.22, 0.72, 1.0]);
 
   // Horizontal anamorphic lens flare streak stretching outward during convergence
-  const flareWidthPct = interpolate(frame, [85, dur - 4], [18, 88], {
-    extrapolateLeft: "clamp",
-    extrapolateRight: "clamp",
-  });
-  const flareOpacity = interpolate(frame, [80, 122, dur - 4], [0, 0.65, 0.92], {
-    extrapolateLeft: "clamp",
-    extrapolateRight: "clamp",
-  });
+  const flareWidthPct = lerp(frame, [85, dur - 4], [18, 88]);
+  const flareOpacity = lerp(frame, [80, 122, dur - 4], [0, 0.65, 0.92]);
 
   // Crisp 5-frame impact flash right before Silence Drop hard cut
-  const impactFlash = interpolate(frame, [dur - 6, dur - 1], [0, 0.92], {
-    extrapolateLeft: "clamp",
-    extrapolateRight: "clamp",
-  });
+  const impactFlash = lerp(frame, [dur - 6, dur - 1], [0, 0.92]);
 
   return (
-    <AbsoluteFill style={{ backgroundColor: PALETTE.obsidian }}>
-      <AbsoluteFill
-        style={{
-          transform: `scale(${scale.toFixed(4)}) translate(${shakeX.toFixed(2)}px, ${shakeY.toFixed(2)}px)`,
-        }}
-      >
-        <Img
-          src={staticFile(ASSETS.cut3)}
-          style={{
-            width: "100%",
-            height: "100%",
-            objectFit: "cover",
-          }}
-        />
-      </AbsoluteFill>
-
+    <PhotoScene
+      src={ASSETS.cut3}
+      transform={`scale(${scale.toFixed(4)}) translate(${shakeX.toFixed(2)}px, ${shakeY.toFixed(2)}px)`}
+    >
       {/* Diamond-ring solar corona bloom around upper-right convergence edge */}
-      <AbsoluteFill
-        style={{
-          background:
-            "radial-gradient(circle at 56.5% 38.5%, rgba(255, 248, 224, 0.95) 0%, rgba(255, 206, 120, 0.55) 10%, rgba(235, 165, 70, 0.14) 24%, rgba(0, 0, 0, 0) 48%)",
-          opacity: coronaIntensity,
-          mixBlendMode: "screen",
-          pointerEvents: "none",
-        }}
+      <LightLayer
+        background="radial-gradient(circle at 56.5% 38.5%, rgba(255, 248, 224, 0.95) 0%, rgba(255, 206, 120, 0.55) 10%, rgba(235, 165, 70, 0.14) 24%, rgba(0, 0, 0, 0) 48%)"
+        opacity={coronaIntensity}
+        mixBlendMode="screen"
       />
 
-      {/* Horizontal anamorphic optical flare streak */}
       <div
         style={{
           position: "absolute",
@@ -104,15 +58,12 @@ export const Scene3Eclipse: React.FC = () => {
         }}
       />
 
-      {/* Crisp gravitational pull typography */}
       <CinematicText
         text={`${copy.lineB} ${copy.merge}`}
         mode="gravityPull"
         startFrame={18}
         endFrame={112}
-        fontFamily="serif"
         fontSize={44}
-        fontWeight={300}
         color={PALETTE.champagneWhite}
         trackingFrom={0.42}
         trackingTo={0.22}
@@ -120,14 +71,10 @@ export const Scene3Eclipse: React.FC = () => {
       />
 
       {/* Final convergence golden-white flash snapping into Silence Drop */}
-      <AbsoluteFill
-        style={{
-          background:
-            "radial-gradient(circle at 56% 39%, #FFFDF7 0%, #F7D794 35%, rgba(255, 232, 185, 0.45) 100%)",
-          opacity: impactFlash,
-          pointerEvents: "none",
-        }}
+      <LightLayer
+        background="radial-gradient(circle at 56% 39%, #FFFDF7 0%, #F7D794 35%, rgba(255, 232, 185, 0.45) 100%)"
+        opacity={impactFlash}
       />
-    </AbsoluteFill>
+    </PhotoScene>
   );
 };

@@ -1,0 +1,51 @@
+import { techniques } from "./techniques.mjs";
+
+const cameraIds = new Set(techniques.filter(t => t.applicable).map(t => t.id));
+
+const dimensions = {
+  landscape: { width: 1920, height: 1080 },
+  portrait: { width: 1080, height: 1920 },
+  square: { width: 1080, height: 1080 },
+};
+
+const checkAsset = (path) => {
+  if (path === undefined) return;
+  if (typeof path !== "string" || path.includes("\0") || /[:\\]/.test(path) || path.split("/").some(s => !s.trim() || s === "." || s === "..")) {
+    throw new Error(`Expected a relative media path inside public/<slug>, received ${JSON.stringify(path)}`);
+  }
+};
+
+export const validatePlan = (props) => {
+  if (!props || typeof props !== "object") throw new Error("Expected a video plan object");
+  if (typeof props.slug !== "string" || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(props.slug)) throw new Error("Expected a lowercase project slug such as video-01");
+  if (!Object.hasOwn(dimensions, props.format)) throw new Error("Use landscape, portrait or square for format");
+  if (!["cinema", "editorial", "bold"].includes(props.style)) throw new Error("Use cinema, editorial or bold for style");
+  if (![25, 30].includes(props.fps)) throw new Error("Use 25 or 30 for fps");
+  if (!Array.isArray(props.scenes) || !props.scenes.length) throw new Error("Add at least one scene");
+  checkAsset(props.music);
+  checkAsset(props.voiceover);
+  const keys = props.scenes.flatMap((scene, i) => {
+    const label = `Scene ${i + 1}`;
+    if (!scene || !Number.isSafeInteger(scene.frames) || scene.frames < 1) throw new Error(`${label} needs a positive whole number of frames`);
+    if (scene.technique !== undefined && !cameraIds.has(scene.technique)) throw new Error(`${label}: use a camera technique from ${[...cameraIds].join(", ")}`);
+    if (scene.image !== undefined && scene.video !== undefined) throw new Error(`${label} can have one background image or video`);
+    checkAsset(scene.image);
+    checkAsset(scene.video);
+    const fields = scene.body === undefined ? [scene.title] : [scene.title, scene.body];
+    if (fields.some(k => typeof k !== "string" || !k.trim())) throw new Error(`${label} needs copy.md keys for its text`);
+    return fields;
+  });
+  const durationInFrames = props.scenes.reduce((sum, scene) => sum + scene.frames, 0);
+  if (!Number.isSafeInteger(durationInFrames)) throw new Error("Total frame count is too large");
+  return { ...dimensions[props.format], durationInFrames, fps: props.fps, keys };
+};
+
+export const validateCopy = (props, copy) => {
+  for (const { title, body } of props.scenes) {
+    for (const [key, limit] of [[title, 96], [body, 220]]) {
+      if (key === undefined) continue;
+      if (!Object.hasOwn(copy, key) || typeof copy[key] !== "string" || !copy[key].trim()) throw new Error(`Missing copy.md key ${key}`);
+      if ([...copy[key]].length > limit) throw new Error(`Split copy.md key ${key} across scenes (maximum ${limit} characters)`);
+    }
+  }
+};
