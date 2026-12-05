@@ -1,10 +1,9 @@
 import React from "react";
-import { AbsoluteFill, Easing, Img, interpolateColors, Sequence, staticFile, useCurrentFrame } from "remotion";
-import { CinemaOverlays } from "../../../shared/CinemaOverlays";
+import { AbsoluteFill, Easing, Img, interpolateColors, staticFile, useCurrentFrame } from "remotion";
+import { CinemaStage } from "../../../shared/CinemaStage";
 import { ParticlesCanvas } from "../../../shared/ParticlesCanvas";
 import { useCopy } from "../../../shared/copy";
-import { useFontsReady } from "../../../shared/useFontsReady";
-import { Black, FocusLine, H, lerp, NameMerge, Orb, Stars, SweepLine, W } from "./common";
+import { Shot, FocusLine, H, lerp, NameMerge, Orb, Stars, SweepLine, W } from "./common";
 
 // Concept B (ascension): one unbroken climb from the ground to beyond the clouds. 25s @30fps.
 export const B = { total: 750, silence: [420, 435], sub: 470, title: [570, 750] } as const;
@@ -106,20 +105,17 @@ const Climb: React.FC = () => {
 
 export const ConceptB: React.FC = () => {
   const copy = useCopy();
-  useFontsReady();
   return (
-    <AbsoluteFill style={{ backgroundColor: "#000" }}>
+    <CinemaStage>
       <Climb />
       <SweepLine text={copy.day} start={24} end={116} y={-300} fs={68} />
       <FocusLine text={copy.lineA} start={150} end={262} x={-300} y={-130} fs={72} />
       <FocusLine text={`${copy.lineB} ${copy.merge}`} start={282} end={348} x={180} y={-30} fs={72} />
-      <Sequence from={B.silence[0]} durationInFrames={B.silence[1] - B.silence[0]}>
-        <Black />
-      </Sequence>
+      <Shot frames={B.silence} />
       <FocusLine text={copy.sub} start={B.sub} end={B.title[0] - 4} y={120} fs={56} weight={300} tracking={0.32} />
-      <Sequence from={B.title[0]} durationInFrames={B.title[1] - B.title[0]} premountFor={15}>
+      <Shot frames={B.title}>
         <NameMerge dur={B.title[1] - B.title[0]} />
-      </Sequence>
+      </Shot>
       <AbsoluteFill
         style={{
           pointerEvents: "none",
@@ -128,7 +124,6 @@ export const ConceptB: React.FC = () => {
           mixBlendMode: "screen",
         }}
       />
-      <CinemaOverlays letterboxHeight={138} grainOpacity={0.05} />
-    </AbsoluteFill>
+    </CinemaStage>
   );
 };

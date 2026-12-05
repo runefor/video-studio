@@ -14,7 +14,7 @@ interface ParticlesCanvasProps {
   colorRgb?: string;
 }
 
-function hash01(n: number): number {
+export function hash01(n: number): number {
   const x = Math.sin(n * 12.9898 + 78.233) * 43758.5453;
   return x - Math.floor(x);
 }

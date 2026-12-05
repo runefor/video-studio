@@ -4,10 +4,14 @@ import {
   Easing,
   interpolate,
   interpolateColors,
+  Sequence,
   useCurrentFrame,
 } from "remotion";
+import { hash01 } from "../../../shared/ParticlesCanvas";
 import { useCopy } from "../../../shared/copy";
-import { CINEMA_EXPO_OUT, CINEMA_QUART_IN_OUT, REGAL_SETTLE } from "../../../shared/easings";
+import { lerp, CINEMA_EXPO_OUT, CINEMA_QUART_IN_OUT, REGAL_SETTLE } from "../../../shared/easings";
+
+export { lerp, hash01 };
 
 export const W = 1920;
 export const H = 1080;
@@ -22,16 +26,6 @@ export const C = {
   gold: "#E8C78A", // name B — light from within
   champagne: "#F6F0E4",
 } as const;
-
-
-const clamp = { extrapolateLeft: "clamp", extrapolateRight: "clamp" } as const;
-export const lerp = (f: number, i: number[], o: number[], easing?: (t: number) => number) =>
-  interpolate(f, i, o, { ...clamp, easing });
-
-export const hash01 = (n: number) => {
-  const x = Math.sin(n * 12.9898 + 78.233) * 43758.5453;
-  return x - Math.floor(x);
-};
 
 /** Lay a line out syllable by syllable (Hangul is ~1em wide) so each glyph can be animated. */
 export const layoutLine = (text: string, fs: number, tracking: number, gapEm = 0.5) => {
@@ -74,8 +68,7 @@ const Glyph: React.FC<{
   </span>
 );
 
-/** A beam of light passes left→right and each syllable ignites as the beam crosses it. */
-export const SweepLine: React.FC<{
+type LineProps = {
   text: string;
   start: number;
   end?: number;
@@ -83,104 +76,63 @@ export const SweepLine: React.FC<{
   y?: number;
   fs?: number;
   weight?: number;
-  sweepFrames?: number;
   color?: string;
   font?: string;
   tracking?: number;
-}> = ({
-  text,
-  start,
-  end = 1e9,
-  x = 0,
-  y = 0,
-  fs = 68,
-  weight = 400,
-  sweepFrames = 42,
-  color = C.champagne,
-  font = SERIF,
-  tracking = 0.2,
-}) => {
+};
+
+/** A beam of light passes left to right and ignites each syllable as it crosses. */
+export function SweepLine({
+  text, start, end = 1e9, x = 0, y = 0, fs = 68, weight = 400, color = C.champagne,
+  font = SERIF, tracking = 0.2, sweepFrames = 42,
+}: LineProps & { sweepFrames?: number }) {
   const f = useCurrentFrame();
   if (f < start || f >= end) return null;
   const glyphs = layoutLine(text, fs, tracking);
+  if (!glyphs.length) return null;
   const span = glyphs[glyphs.length - 1].x - glyphs[0].x || 1;
   const head = lerp(f, [start, start + sweepFrames], [-0.15, 1.25], CINEMA_QUART_IN_OUT);
   const exit = lerp(f, [end - 12, end], [1, 0]);
-  return (
-    <>
-      {glyphs.map((g, i) => {
-        const p = (g.x - glyphs[0].x) / span;
-        const d = head - p;
-        const on = Math.min(1, Math.max(0, d / 0.1));
-        const hot = Math.exp(-((d / 0.07) ** 2));
-        return (
-          <Glyph
-            key={i}
-            ch={g.ch}
-            x={x + g.x}
-            y={y}
-            fs={fs}
-            style={{
-              fontFamily: font,
-              fontWeight: weight,
-              color: interpolateColors(hot, [0, 1], [color, "#FFFFFF"]),
-              opacity: on * exit,
-              filter: `blur(${((1 - on) * 6).toFixed(2)}px)`,
-              textShadow: `0 0 ${(8 + hot * 34).toFixed(1)}px rgba(255,238,200,${(0.15 + hot * 0.75).toFixed(3)}), 0 4px 24px rgba(0,0,0,0.7)`,
-            }}
-          />
-        );
-      })}
-    </>
-  );
-};
+  return <>{glyphs.map((g, i) => {
+    const distance = head - (g.x - glyphs[0].x) / span;
+    const on = Math.min(1, Math.max(0, distance / 0.1));
+    const hot = Math.exp(-((distance / 0.07) ** 2));
+    return (
+      <Glyph key={i} ch={g.ch} x={x + g.x} y={y} fs={fs} style={{
+        fontFamily: font,
+        fontWeight: weight,
+        color: interpolateColors(hot, [0, 1], [color, "#FFFFFF"]),
+        opacity: on * exit,
+        filter: `blur(${((1 - on) * 6).toFixed(2)}px)`,
+        textShadow: `0 0 ${(8 + hot * 34).toFixed(1)}px rgba(255,238,200,${(0.15 + hot * 0.75).toFixed(3)}), 0 4px 24px rgba(0,0,0,0.7)`,
+      }} />
+    );
+  })}</>;
+}
 
-/** Plain positioned line with a rack-focus entrance (for off-centre placement). */
-export const FocusLine: React.FC<{
-  text: string;
-  start: number;
-  end?: number;
-  x?: number;
-  y?: number;
-  fs?: number;
-  weight?: number;
-  color?: string;
-  font?: string;
-  tracking?: number;
-}> = ({ text, start, end = 1e9, x = 0, y = 0, fs = 62, weight = 400, color = C.champagne, font = SERIF, tracking = 0.22 }) => {
+/** Plain positioned line with a rack-focus entrance. */
+export function FocusLine({
+  text, start, end = 1e9, x = 0, y = 0, fs = 62, weight = 400, color = C.champagne,
+  font = SERIF, tracking = 0.22,
+}: LineProps) {
   const f = useCurrentFrame();
   if (f < start || f >= end) return null;
   const t = f - start;
-  const o = lerp(t, [0, 16], [0, 1], CINEMA_EXPO_OUT) * lerp(f, [end - 10, end], [1, 0]);
   const blur = lerp(t, [0, 20], [12, 0], CINEMA_EXPO_OUT);
-  const tr = tracking + lerp(t, [0, 120], [0, 0.06]);
-  return (
-    <>
-      {layoutLine(text, fs, tr).map((g, i) => (
-        <Glyph
-          key={i}
-          ch={g.ch}
-          x={x + g.x}
-          y={y}
-          fs={fs}
-          style={{
-            fontFamily: font,
-            fontWeight: weight,
-            color,
-            opacity: o,
-            filter: blur > 0.05 ? `blur(${blur.toFixed(2)}px)` : undefined,
-            textShadow: "0 4px 26px rgba(0,0,0,0.8)",
-          }}
-        />
-      ))}
-    </>
-  );
-};
+  const style = {
+    fontFamily: font, fontWeight: weight, color,
+    opacity: lerp(t, [0, 16], [0, 1], CINEMA_EXPO_OUT) * lerp(f, [end - 10, end], [1, 0]),
+    filter: blur > 0.05 ? `blur(${blur.toFixed(2)}px)` : undefined,
+    textShadow: "0 4px 26px rgba(0,0,0,0.8)",
+  };
+  const glyphs = layoutLine(text, fs, tracking + lerp(t, [0, 120], [0, 0.06]));
+  return <>{glyphs.map((g, i) => <Glyph key={i} ch={g.ch} x={x + g.x} y={y} fs={fs} style={style} />)}</>;
+}
 
 /**
  * Title moment: two names that share their last word stack right-aligned on it, fall into
  * each other, and the shared word lands on the same pixels -> "nameA nameB shared".
- * All text comes from the project's copy.json (see src/shared/copy.tsx).
+ * All text comes from the project's copy.md (see src/shared/copy.tsx).
  *
  * withCopy: the lines read lineA / lineB (names + shared + particle) and copy.merge shows;
  * particles dissolve before the merge. Impact frames are in NAME_MERGE_IMPACT for SFX sync.
@@ -402,30 +354,24 @@ export const Corona: React.FC<{ x: number; y: number; r: number; power: number; 
   rot,
 }) => {
   const box = r * 6;
+  const coronaBounds: React.CSSProperties = {
+    position: "absolute", left: x - box / 2, top: y - box / 2, width: box, height: box,
+    mixBlendMode: "screen",
+  };
   return (
     <>
       <div
         style={{
-          position: "absolute",
-          left: x - box / 2,
-          top: y - box / 2,
-          width: box,
-          height: box,
+          ...coronaBounds,
           background: `radial-gradient(circle, rgba(0,0,0,0) ${r * 0.98}px, rgba(255,250,236,${power}) ${r + 1}px, rgba(248,220,160,${0.6 * power}) ${r + 10}px, rgba(220,170,95,${0.22 * power}) ${r + 60}px, rgba(160,110,60,${0.08 * power}) ${r + 180}px, rgba(0,0,0,0) ${box / 2}px)`,
-          mixBlendMode: "screen",
         }}
       />
       <div
         style={{
-          position: "absolute",
-          left: x - box / 2,
-          top: y - box / 2,
-          width: box,
-          height: box,
+          ...coronaBounds,
           background: `conic-gradient(from ${rot}deg, ${STREAMERS})`,
           WebkitMaskImage: `radial-gradient(circle, rgba(0,0,0,0) ${r}px, rgba(0,0,0,1) ${r + 8}px, rgba(0,0,0,0.25) ${r + 120}px, rgba(0,0,0,0) ${box / 2}px)`,
           opacity: power,
-          mixBlendMode: "screen",
           filter: "blur(5px)",
         }}
       />
@@ -477,3 +423,14 @@ export const Stars: React.FC<{ count?: number; opacity?: number; seed?: number }
 };
 
 export const Black: React.FC = () => <AbsoluteFill style={{ backgroundColor: "#000" }} />;
+
+type FrameRange = readonly [number, number];
+
+/** Empty shots retain the original hard cut to black. */
+export function Shot({ frames: [start, end], children }: React.PropsWithChildren<{ frames: FrameRange }>) {
+  return (
+    <Sequence from={start} durationInFrames={end - start} premountFor={children == null ? undefined : 15}>
+      {children ?? <Black />}
+    </Sequence>
+  );
+}

@@ -1,11 +1,10 @@
 import React, { useEffect, useRef } from "react";
 import {
   AbsoluteFill,
-  interpolate,
   useCurrentFrame,
   useVideoConfig,
 } from "remotion";
-import { CINEMA_EXPO_OUT } from "./easings";
+import { lerp, CINEMA_EXPO_OUT } from "./easings";
 
 interface CinemaOverlaysProps {
   /** Letterbox bar height in px at 1080p (138px = ~2.39:1 Cinemascope) */
@@ -25,11 +24,7 @@ export const CinemaOverlays: React.FC<CinemaOverlaysProps> = ({
   const grainCanvasRef = useRef<HTMLCanvasElement | null>(null);
 
   // Intro letterbox settle (frames 0..28)
-  const barHeight = interpolate(frame, [0, 28], [0, letterboxHeight], {
-    extrapolateLeft: "clamp",
-    extrapolateRight: "clamp",
-    easing: CINEMA_EXPO_OUT,
-  });
+  const barHeight = lerp(frame, [0, 28], [0, letterboxHeight], CINEMA_EXPO_OUT);
 
   // Deterministic per-frame 35mm film grain on a lightweight 240x240 tile
   useEffect(() => {
@@ -92,26 +87,12 @@ export const CinemaOverlays: React.FC<CinemaOverlaysProps> = ({
       />
 
       {/* 2.39:1 Cinemascope Top & Bottom Letterbox Bars */}
-      <div
-        style={{
-          position: "absolute",
-          top: 0,
-          left: 0,
-          right: 0,
-          height: barHeight,
-          backgroundColor: "#020305",
-        }}
-      />
-      <div
-        style={{
-          position: "absolute",
-          bottom: 0,
-          left: 0,
-          right: 0,
-          height: barHeight,
-          backgroundColor: "#020305",
-        }}
-      />
+      {(["top", "bottom"] as const).map(edge => (
+        <div key={edge} style={{
+          position: "absolute", [edge]: 0, left: 0, right: 0,
+          height: barHeight, backgroundColor: "#020305",
+        }} />
+      ))}
     </AbsoluteFill>
   );
 };

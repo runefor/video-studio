@@ -1,274 +1,139 @@
+import { Buffer } from "node:buffer";
 import fs from "node:fs";
-import { Buffer as NodeBuffer } from "node:buffer";
-import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, URL } from "node:url";
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const SAMPLE_RATE = 44100;
-const DURATION_SEC = 20.0;
-const NUM_CHANNELS = 2;
-const TOTAL_SAMPLES = Math.floor(SAMPLE_RATE * DURATION_SEC);
+const rate = 44100;
+const samples = new Float64Array(20 * rate * 2); // Interleaved stereo
+const output = new URL("../../../../public/teaser-01/audio/teaser-bgm-action.wav", import.meta.url);
+const tau = 2 * Math.PI;
+const tone = (time, hz, phase = 0) => Math.sin(tau * hz * time + phase);
+const clamp01 = (v) => Math.max(0, Math.min(1, v));
 
-const OUTPUT_PATH = path.resolve(
-  __dirname,
-  "../../../../public/teaser-01/audio/teaser-bgm-action.wav"
-);
-
-// Deterministic PRNG so audio texture is 100% reproducible
-function createRng(seed) {
-  let s = seed >>> 0;
-  return () => {
-    s = (1664525 * s + 1013904223) >>> 0;
-    return (s / 4294967296) * 2 - 1;
-  };
+function smooth(start, end, t) {
+  const u = clamp01((t - start) / (end - start));
+  return u * u * (3 - 2 * u);
+}
+function envelope(t, start, attackEnd, releaseStart, end) {
+  return smooth(start, attackEnd, t) * (1 - smooth(releaseStart, end, t));
 }
 
-function clamp(v, min, max) {
-  return Math.max(min, Math.min(max, v));
+let seed = 20261129;
+function noise() {
+  seed = (1664525 * seed + 1013904223) >>> 0;
+  return seed / 4294967296 * 2 - 1;
 }
 
-function smoothstep(edge0, edge1, x) {
-  const t = clamp((x - edge0) / (edge1 - edge0), 0, 1);
-  return t * t * (3 - 2 * t);
-}
+let airL = 0, airR = 0, riserPhase = 0, boomPhase = 0;
+let peak = 0;
+for (let i = 0; i < samples.length; i += 2) {
+  const t = i / (2 * rate);
+  const noiseL = noise(), noiseR = noise();
+  airL = airL * 0.985 + noiseL * 0.015;
+  airR = airR * 0.985 + noiseR * 0.015;
 
-function softClip(x) {
-  return Math.tanh(x * 1.15) / Math.tanh(1.15);
-}
-
-const left = new Float64Array(TOTAL_SAMPLES);
-const right = new Float64Array(TOTAL_SAMPLES);
-const rng = createRng(20261129);
-
-// Simple one-pole lowpass state for filtered atmospheric air noise
-let lpL = 0;
-let lpR = 0;
-let riserPhase = 0;
-let boomPhase = 0;
-
-for (let i = 0; i < TOTAL_SAMPLES; i++) {
-  const t = i / SAMPLE_RATE;
-
-  // Filtered breath noise (subtle cinema atmosphere)
-  const nL = rng();
-  const nR = rng();
-  lpL = lpL * 0.985 + nL * 0.015;
-  lpR = lpR * 0.985 + nR * 0.015;
-
-  let sampleL = 0;
-  let sampleR = 0;
-
-  // Action-trailer pulse. A restrained, deterministic kick grid gives the
-  // score forward motion while leaving the dialogue/title frequencies clear.
+  // Advance the seeded hi-hat even after the pulse grid cuts to silence.
   const beat = (t - 0.25) % 0.5;
-  const kick = beat >= 0 ? Math.exp(-beat * 28) * Math.sin(2 * Math.PI * (48 + 18 * Math.exp(-beat * 14)) * beat) : 0;
-  const lowImpact = beat >= 0 ? Math.exp(-beat * 18) * 0.22 : 0;
-  const pulseWindow = t < 14.3 ? 1 : 0;
-  sampleL += (kick * 0.28 + lowImpact * 1.35) * pulseWindow;
-  sampleR += (kick * 0.28 + lowImpact * 1.35) * pulseWindow;
-  const hat = beat >= 0 ? Math.exp(-beat * 62) * rng() * 0.08 : 0;
-  sampleL += hat * pulseWindow;
-  sampleR += hat * pulseWindow;
+  let pulse = 0;
+  if (beat >= 0) {
+    const kick = Math.exp(-beat * 28) * tone(beat, 48 + 18 * Math.exp(-beat * 14));
+    const impact = Math.exp(-beat * 18) * 0.22;
+    const hat = Math.exp(-beat * 62) * noise() * 0.08;
+    if (t < 14.3) pulse = kick * 0.28 + impact * 1.35 + hat;
+  }
+  let left = pulse, right = pulse;
 
-  // ------------------------------------------------------------
-  // 1. Cut 1 (0.00s - 4.50s): Deep obsidian sub-bass drone
-  // ------------------------------------------------------------
+  // Low drone. Adjacent cuts overlap at their envelope boundaries.
   if (t < 4.6) {
-    const envIn = smoothstep(0.05, 1.8, t);
-    const envOut = 1 - smoothstep(4.2, 4.6, t);
-    const env = envIn * envOut;
-
-    const sub =
-      Math.sin(2 * Math.PI * 45 * t) * 0.42 +
-      Math.sin(2 * Math.PI * 90 * t + 0.3) * 0.14 +
-      Math.sin(2 * Math.PI * 135 * t) * 0.04;
-
-    // Gentle stereo breath
-    const airL = lpL * 0.45 * smoothstep(1.2, 4.0, t);
-    const airR = lpR * 0.45 * smoothstep(1.2, 4.0, t);
-
-    sampleL += (sub + airL) * env * 0.65;
-    sampleR += (sub + airR) * env * 0.65;
+    const env = envelope(t, 0.05, 1.8, 4.2, 4.6);
+    const sub = tone(t, 45) * 0.42 + tone(t, 90, 0.3) * 0.14 + tone(t, 135) * 0.04;
+    const breath = smooth(1.2, 4, t);
+    left += (sub + airL * 0.45 * breath) * env * 0.65;
+    right += (sub + airR * 0.45 * breath) * env * 0.65;
   }
 
-  // ------------------------------------------------------------
-  // 2. Cut 2 (4.50s - 9.50s): Vertical ascending shimmer & pulse
-  // ------------------------------------------------------------
+  // Ascending brass pad with detuned stereo fifths and a 1.25s heartbeat.
   if (t >= 4.35 && t < 9.6) {
-    const envIn = smoothstep(4.35, 5.1, t);
-    const envOut = 1 - smoothstep(9.2, 9.6, t);
-    const rise = smoothstep(4.5, 9.5, t);
-    const env = envIn * envOut;
-
-    // Warm D-minor/open-fifth cinema brass/pad harmonics (D2, A2, D3, A3, E4)
-    const bass =
-      Math.sin(2 * Math.PI * 55 * t) * 0.34 +
-      Math.sin(2 * Math.PI * 110 * t) * 0.16;
-
-    const padL =
-      Math.sin(2 * Math.PI * 146.83 * t) * 0.12 +
-      Math.sin(2 * Math.PI * 220.0 * t + 0.2) * (0.08 + 0.12 * rise) +
-      Math.sin(2 * Math.PI * 329.63 * t + 0.7) * (0.02 + 0.1 * rise);
-
-    const padR =
-      Math.sin(2 * Math.PI * 147.2 * t + 0.5) * 0.12 +
-      Math.sin(2 * Math.PI * 220.4 * t + 1.1) * (0.08 + 0.12 * rise) +
-      Math.sin(2 * Math.PI * 330.1 * t + 1.4) * (0.02 + 0.1 * rise);
-
-    // Subtle heartbeat pulse every 1.25s
+    const env = envelope(t, 4.35, 5.1, 9.2, 9.6);
+    const rise = smooth(4.5, 9.5, t);
+    const bass = tone(t, 55) * 0.34 + tone(t, 110) * 0.16;
+    const fifth = 0.08 + 0.12 * rise, overtone = 0.02 + 0.1 * rise;
+    const padL = tone(t, 146.83) * 0.12 + tone(t, 220, 0.2) * fifth + tone(t, 329.63, 0.7) * overtone;
+    const padR = tone(t, 147.2, 0.5) * 0.12 + tone(t, 220.4, 1.1) * fifth + tone(t, 330.1, 1.4) * overtone;
     const beatT = (t - 4.5) % 1.25;
-    const pulse = beatT >= 0 ? Math.exp(-beatT * 7.5) * Math.sin(2 * Math.PI * 48 * beatT) * 0.28 : 0;
+    const heart = beatT >= 0 ? Math.exp(-beatT * 7.5) * tone(beatT, 48) * 0.28 : 0;
+    left += (bass + padL + heart + airL * 0.5 * rise) * env * 0.68;
+    right += (bass + padR + heart + airR * 0.5 * rise) * env * 0.68;
 
-    sampleL += (bass + padL + pulse + lpL * 0.5 * rise) * env * 0.68;
-    sampleR += (bass + padR + pulse + lpR * 0.5 * rise) * env * 0.68;
-
-    // Short brass-like fifth stabs accent the ascent without becoming a melody.
-    const stabT = (t - 4.5) % 1.0;
+    const stabT = (t - 4.5) % 1;
     const stab = stabT >= 0 ? Math.exp(-stabT * 9) * (0.17 + 0.15 * rise) : 0;
-    sampleL += (Math.sin(2 * Math.PI * 146.83 * t) + Math.sin(2 * Math.PI * 220 * t)) * stab;
-    sampleR += (Math.sin(2 * Math.PI * 147.15 * t + 0.3) + Math.sin(2 * Math.PI * 220.4 * t + 0.2)) * stab;
+    left += (tone(t, 146.83) + tone(t, 220)) * stab;
+    right += (tone(t, 147.15, 0.3) + tone(t, 220.4, 0.2)) * stab;
   }
 
-  // ------------------------------------------------------------
-  // 3. Cut 3 (9.50s - 14.35s): Eclipse tension riser & swell
-  // ------------------------------------------------------------
+  // Eclipse riser. The following 14.35–14.93s drop has no active voices.
   if (t >= 9.4 && t < 14.35) {
-    const progress = clamp((t - 9.5) / (14.35 - 9.5), 0, 1);
-    const envIn = smoothstep(9.4, 9.8, t);
-    const cliff = 1 - smoothstep(14.32, 14.35, t);
-    const swell = Math.pow(progress, 1.55);
-
-    // Rising pitch tension sweep (73Hz -> 293Hz)
-    const riserFreq = 73.42 * Math.pow(4.0, progress);
-    riserPhase += (2 * Math.PI * riserFreq) / SAMPLE_RATE;
-
-    const tensionOsc =
-      Math.sin(riserPhase) * 0.24 +
-      Math.sin(riserPhase * 1.5 + 0.4) * 0.14 +
-      Math.sin(riserPhase * 2.0) * 0.08 * swell;
-
-    const subSwell =
-      Math.sin(2 * Math.PI * 42 * t) * (0.28 + 0.36 * swell) +
-      Math.sin(2 * Math.PI * 84 * t) * (0.12 + 0.18 * swell);
-
-    // High-energy airy whoosh right before cutoff
-    const whoosh = Math.pow(progress, 3.2) * 0.9;
-
-    sampleL += (subSwell + tensionOsc * (0.4 + 0.6 * swell) + lpL * whoosh) * envIn * cliff * 0.72;
-    sampleR += (subSwell + tensionOsc * (0.4 + 0.6 * swell) + lpR * whoosh) * envIn * cliff * 0.72;
+    const progress = clamp01((t - 9.5) / (14.35 - 9.5));
+    const swell = progress ** 1.55;
+    const attack = smooth(9.4, 9.8, t), cliff = 1 - smooth(14.32, 14.35, t);
+    riserPhase += tau * (73.42 * 4 ** progress) / rate;
+    const tension = Math.sin(riserPhase) * 0.24 + Math.sin(riserPhase * 1.5 + 0.4) * 0.14
+      + Math.sin(riserPhase * 2) * 0.08 * swell;
+    const sub = tone(t, 42) * (0.28 + 0.36 * swell) + tone(t, 84) * (0.12 + 0.18 * swell);
+    const bed = sub + tension * (0.4 + 0.6 * swell);
+    const whoosh = progress ** 3.2 * 0.9;
+    left += (bed + airL * whoosh) * attack * cliff * 0.72;
+    right += (bed + airR * whoosh) * attack * cliff * 0.72;
   }
 
-  // ------------------------------------------------------------
-  // 4. Silence Drop (14.35s - 14.93s): EXACT ZERO SILENCE
-  // ------------------------------------------------------------
-  if (t >= 14.35 && t < 14.93) {
-    left[i] = 0;
-    right[i] = 0;
-    continue;
-  }
-
-  // ------------------------------------------------------------
-  // 5. Cut 4A (14.93s - 16.50s): Ethereal whisper under sub-copy
-  // ------------------------------------------------------------
   if (t >= 14.93 && t < 16.5) {
-    const envIn = smoothstep(14.93, 15.35, t);
-    const envOut = 1 - smoothstep(16.38, 16.5, t);
-    const env = envIn * envOut;
-
-    const shimmerL =
-      Math.sin(2 * Math.PI * 293.66 * t) * 0.08 +
-      Math.sin(2 * Math.PI * 440.0 * t + 0.6) * 0.05;
-    const shimmerR =
-      Math.sin(2 * Math.PI * 294.2 * t + 0.8) * 0.08 +
-      Math.sin(2 * Math.PI * 440.7 * t + 1.3) * 0.05;
-
-    sampleL += (shimmerL + lpL * 0.25) * env * 0.55;
-    sampleR += (shimmerR + lpR * 0.25) * env * 0.55;
+    const env = envelope(t, 14.93, 15.35, 16.38, 16.5);
+    const shimmerL = tone(t, 293.66) * 0.08 + tone(t, 440, 0.6) * 0.05;
+    const shimmerR = tone(t, 294.2, 0.8) * 0.08 + tone(t, 440.7, 1.3) * 0.05;
+    left += (shimmerL + airL * 0.25) * env * 0.55;
+    right += (shimmerR + airR * 0.25) * env * 0.55;
   }
 
-  // ------------------------------------------------------------
-  // 6. Cut 4B (16.50s - 20.00s): Theatrical Cinema Boom + Gold Tail
-  // ------------------------------------------------------------
+  // Title impact with a 118 → 31 Hz pitch drop and open-fifth brass tail.
   if (t >= 16.5) {
     const bt = t - 16.5;
-
-    // Pitch drop transient 118Hz -> 31Hz
-    const boomFreq = 31 + 87 * Math.exp(-bt * 11.5);
-    boomPhase += (2 * Math.PI * boomFreq) / SAMPLE_RATE;
-
-    const punchEnv = Math.exp(-bt * 1.45);
-    const subTailEnv = Math.exp(-bt * 0.65);
-    const impactClick = Math.exp(-bt * 45.0) * (nL + nR) * 0.14;
-
-    const boomCore =
-      softClip(Math.sin(boomPhase) * 1.35) * punchEnv * 0.72 +
-      Math.sin(2 * Math.PI * 36.71 * bt) * subTailEnv * 0.34 +
-      impactClick;
-
-    // Majestic open-fifth resonant brass/pad tail (D2, A2, D3, A3)
-    const chordEnv = smoothstep(0.03, 0.35, bt) * (1 - smoothstep(2.2, 3.5, bt));
-    const chordL =
-      Math.sin(2 * Math.PI * 73.42 * bt) * 0.18 +
-      Math.sin(2 * Math.PI * 110.0 * bt + 0.3) * 0.14 +
-      Math.sin(2 * Math.PI * 146.83 * bt + 0.7) * 0.11 +
-      Math.sin(2 * Math.PI * 220.0 * bt + 1.1) * 0.07;
-
-    const chordR =
-      Math.sin(2 * Math.PI * 73.55 * bt + 0.2) * 0.18 +
-      Math.sin(2 * Math.PI * 110.25 * bt + 0.9) * 0.14 +
-      Math.sin(2 * Math.PI * 147.15 * bt + 1.4) * 0.11 +
-      Math.sin(2 * Math.PI * 220.4 * bt + 1.9) * 0.07;
-
-    const airTail = lpL * Math.exp(-bt * 1.1) * 0.55;
-
-    sampleL += boomCore + chordL * chordEnv + airTail;
-    sampleR += boomCore + chordR * chordEnv + airTail;
+    boomPhase += tau * (31 + 87 * Math.exp(-bt * 11.5)) / rate;
+    const punch = Math.tanh((Math.sin(boomPhase) * 1.35) * 1.15) / Math.tanh(1.15);
+    const click = Math.exp(-bt * 45) * (noiseL + noiseR) * 0.14;
+    const boom = punch * Math.exp(-bt * 1.45) * 0.72 + tone(bt, 36.71) * Math.exp(-bt * 0.65) * 0.34 + click;
+    const chordEnv = envelope(bt, 0.03, 0.35, 2.2, 3.5);
+    const chordL = tone(bt, 73.42) * 0.18 + tone(bt, 110, 0.3) * 0.14
+      + tone(bt, 146.83, 0.7) * 0.11 + tone(bt, 220, 1.1) * 0.07;
+    const chordR = tone(bt, 73.55, 0.2) * 0.18 + tone(bt, 110.25, 0.9) * 0.14
+      + tone(bt, 147.15, 1.4) * 0.11 + tone(bt, 220.4, 1.9) * 0.07;
+    const tail = airL * Math.exp(-bt * 1.1) * 0.55;
+    left += boom + chordL * chordEnv + tail;
+    right += boom + chordR * chordEnv + tail;
   }
-
-  left[i] = sampleL;
-  right[i] = sampleR;
+  samples[i] = left;
+  samples[i + 1] = right;
+  peak = Math.max(peak, Math.abs(left), Math.abs(right));
 }
 
-// Peak normalize to -1.5 dBFS (0.84) with zero clipping
-let maxPeak = 0;
-for (let i = 0; i < TOTAL_SAMPLES; i++) {
-  const aL = Math.abs(left[i]);
-  const aR = Math.abs(right[i]);
-  if (aL > maxPeak) maxPeak = aL;
-  if (aR > maxPeak) maxPeak = aR;
-}
-
-const gain = maxPeak > 0 ? 0.84 / maxPeak : 1;
-
-// Encode 16-bit stereo PCM WAV
-const dataByteLength = TOTAL_SAMPLES * NUM_CHANNELS * 2;
-const buffer = NodeBuffer.alloc(44 + dataByteLength);
-
+// RIFF/WAVE header, stereo signed 16-bit little-endian PCM at 44.1 kHz.
+const dataBytes = samples.length * 2;
+const buffer = Buffer.alloc(44 + dataBytes);
 buffer.write("RIFF", 0);
-buffer.writeUInt32LE(36 + dataByteLength, 4);
-buffer.write("WAVE", 8);
-buffer.write("fmt ", 12);
-buffer.writeUInt32LE(16, 16); // PCM chunk size
-buffer.writeUInt16LE(1, 20); // PCM format
-buffer.writeUInt16LE(NUM_CHANNELS, 22);
-buffer.writeUInt32LE(SAMPLE_RATE, 24);
-buffer.writeUInt32LE(SAMPLE_RATE * NUM_CHANNELS * 2, 28);
-buffer.writeUInt16LE(NUM_CHANNELS * 2, 32);
+buffer.writeUInt32LE(36 + dataBytes, 4);
+buffer.write("WAVEfmt ", 8);
+buffer.writeUInt32LE(16, 16);
+buffer.writeUInt16LE(1, 20);
+buffer.writeUInt16LE(2, 22);
+buffer.writeUInt32LE(rate, 24);
+buffer.writeUInt32LE(rate * 4, 28);
+buffer.writeUInt16LE(4, 32);
 buffer.writeUInt16LE(16, 34);
 buffer.write("data", 36);
-buffer.writeUInt32LE(dataByteLength, 40);
-
-let offset = 44;
-for (let i = 0; i < TOTAL_SAMPLES; i++) {
-  const sL = clamp(left[i] * gain, -1, 1);
-  const sR = clamp(right[i] * gain, -1, 1);
-  buffer.writeInt16LE(Math.round(sL * 32767), offset);
-  buffer.writeInt16LE(Math.round(sR * 32767), offset + 2);
-  offset += 4;
+buffer.writeUInt32LE(dataBytes, 40);
+const gain = peak > 0 ? 0.84 / peak : 1;
+for (let i = 0; i < samples.length; i++) {
+  buffer.writeInt16LE(Math.round(samples[i] * gain * 32767), 44 + 2 * i);
 }
 
-fs.mkdirSync(path.dirname(OUTPUT_PATH), { recursive: true });
-fs.writeFileSync(OUTPUT_PATH, buffer);
-globalThis.console.log(
-  `Generated ${OUTPUT_PATH} (${(buffer.length / (1024 * 1024)).toFixed(2)} MB, peak norm gain=${gain.toFixed(3)})`
-);
+fs.mkdirSync(new URL(".", output), { recursive: true });
+fs.writeFileSync(output, buffer);
+globalThis.console.log(`Generated ${fileURLToPath(output)} (${(buffer.length / (1024 * 1024)).toFixed(2)} MB, peak norm gain=${gain.toFixed(3)})`);
