@@ -6,7 +6,7 @@ const formats = {
 };
 const shortVideo = /(?:유튜브\s*)?(?:쇼츠|숏츠)|(?:인스타(?:그램)?\s*)?릴스|틱톡|\b(?:(?:youtube\s+)?shorts|(?:instagram\s+)?reels?|tiktok)\b/i;
 const styles = {
-  cinema: /시네마틱(?:하게|한)?|영화처럼|감성적(?:으로|인)?|\bcinematic\b/i,
+  cinema: /시네마틱(?:하게|한)?|영화처럼|감성적(?:으로|인)?|따뜻한\s*(?:느낌|분위기|톤)|\bcinematic\b/i,
   editorial: /에디토리얼|잡지처럼|미니멀(?:하게|한)?|\b(?:editorial|minimalist)\b/i,
   bold: /강렬(?:하게|한)?|대담(?:하게|한)?|\b(?:bold|punchy|energetic)\b/i,
 };

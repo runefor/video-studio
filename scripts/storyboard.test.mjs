@@ -86,3 +86,15 @@ test("extra caption beats on a short clip always have media or supplied text", (
   const extended = check("3초 하이라이트 만들어줘", {}, [clip("only", 1.5)]);
   assert.ok(extended.notes.some(note => note.includes("마지막 프레임")));
 });
+
+test("folder references and direction-only sentences stay out of the visible captions", () => {
+  const assets = [photo("one"), photo("two"), photo("three")];
+  for (const request of [
+    "이 사진 3장으로 카페 신메뉴 릴스 15초짜리 만들어줘. 따뜻한 느낌으로.",
+    "이 폴더 사진으로 카페 신메뉴 릴스 15초짜리 만들어줘",
+  ]) {
+    assert.deepEqual(visible(check(request, {}, assets).brief), ["카페 신메뉴"]);
+  }
+  assert.deepEqual(visible(check("사진 세 장으로 릴스 만들어줘", {}, assets).brief), []);
+  assert.deepEqual(visible(check("문구: 따뜻한 느낌으로.", {}, assets).brief), ["따뜻한 느낌으로."]);
+});
