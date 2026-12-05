@@ -90,11 +90,24 @@ function ffmpeg(cwd, args) {
 }
 
 function stageFont(cwd, family) {
+  let source = process.env.VIDEO_STUDIO_FONT;
+  if (!source && process.platform === "win32") {
+    // Use native font files; some Windows FFmpeg builds cannot open WOFF.
+    const directory = join(process.env.SystemRoot || "C:\\Windows", "Fonts");
+    const sans = ["NotoSansKR-Regular.ttf", "malgun.ttf", "NotoSansKR-VF.ttf"];
+    const serif = ["NotoSerifKR-Regular.ttf", "NotoSerifKR-VF.ttf", "batang.ttc"];
+    const candidates = family === "serif" ? [...serif, ...sans] : [...sans, ...serif];
+    source = candidates.map(name => join(directory, name)).find(path => existsSync(path));
+    if (!source) {
+      throw new Error("Install Noto Sans/Serif KR or the Windows Korean supplemental fonts, or set VIDEO_STUDIO_FONT to a TTF file.");
+    }
+  }
+
   const pkg = family === "serif" ? "noto-serif-kr" : "noto-sans-kr";
   const local = new URL(`../node_modules/@fontsource/${pkg}/files/${pkg}-korean-400-normal.woff`, import.meta.url);
   const file = `font-${family}`;
-  if (process.env.VIDEO_STUDIO_FONT || existsSync(local)) {
-    copyFileSync(process.env.VIDEO_STUDIO_FONT || local, join(cwd, file));
+  if (source || existsSync(local)) {
+    copyFileSync(source || local, join(cwd, file));
     return `fontfile=${file}`;
   }
   return `font=Noto ${family === "serif" ? "Serif" : "Sans"} CJK KR`;
