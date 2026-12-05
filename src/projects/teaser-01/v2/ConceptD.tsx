@@ -1,11 +1,10 @@
 import React from "react";
-import { AbsoluteFill, Sequence, useCurrentFrame } from "remotion";
-import { CinemaOverlays } from "../../../shared/CinemaOverlays";
+import { AbsoluteFill, useCurrentFrame } from "remotion";
+import { CinemaStage } from "../../../shared/CinemaStage";
 import { CINEMA_QUART_IN_OUT } from "../../../shared/easings";
 import { ParticlesCanvas } from "../../../shared/ParticlesCanvas";
 import { useCopy } from "../../../shared/copy";
-import { useFontsReady } from "../../../shared/useFontsReady";
-import { Black, lerp, NameMerge, SweepLine, W } from "./common";
+import { Shot, lerp, NameMerge, SweepLine, W } from "./common";
 
 // Concept D (name): typography only. 14s @30fps.
 export const D = { total: 420, day: [12, 100], beat: [100, 116], merge: [116, 420] } as const;
@@ -46,23 +45,19 @@ const SweepBeam: React.FC<{ start: number; frames: number }> = ({ start, frames 
 
 export const ConceptD: React.FC = () => {
   const copy = useCopy();
-  useFontsReady();
   return (
-    <AbsoluteFill style={{ backgroundColor: "#000" }}>
-      <Sequence from={D.day[0]} durationInFrames={D.day[1] - D.day[0]} premountFor={15}>
+    <CinemaStage>
+      <Shot frames={D.day}>
         <Haze />
         <SweepBeam start={6} frames={46} />
         <SweepLine text={copy.day} start={6} sweepFrames={46} y={-70} fs={76} />
-      </Sequence>
-      <Sequence from={D.beat[0]} durationInFrames={D.beat[1] - D.beat[0]}>
-        <Black />
-      </Sequence>
-      <Sequence from={D.merge[0]} durationInFrames={D.merge[1] - D.merge[0]} premountFor={15}>
+      </Shot>
+      <Shot frames={D.beat} />
+      <Shot frames={D.merge}>
         <Haze />
         <ParticlesCanvas mode="drift" count={40} opacity={0.35} seedOffset={7} />
         <NameMerge withCopy tagline dur={D.merge[1] - D.merge[0]} />
-      </Sequence>
-      <CinemaOverlays letterboxHeight={138} grainOpacity={0.05} />
-    </AbsoluteFill>
+      </Shot>
+    </CinemaStage>
   );
 };

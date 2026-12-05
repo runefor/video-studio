@@ -1,10 +1,9 @@
 import React from "react";
-import { AbsoluteFill, Audio, Easing, Img, Sequence, staticFile, useCurrentFrame } from "remotion";
-import { CinemaOverlays } from "../../../shared/CinemaOverlays";
+import { AbsoluteFill, Easing, Img, staticFile, useCurrentFrame } from "remotion";
+import { CinemaStage } from "../../../shared/CinemaStage";
 import { ParticlesCanvas } from "../../../shared/ParticlesCanvas";
 import { useCopy } from "../../../shared/copy";
-import { useFontsReady } from "../../../shared/useFontsReady";
-import { Black, Corona, FocusLine, H, lerp, NameMerge, Orb, Stars, SweepLine, W } from "./common";
+import { Shot, Corona, FocusLine, H, lerp, NameMerge, Orb, Stars, SweepLine, W } from "./common";
 
 // Concept A (convergence): two lights on their own orbits finally become one. 30s @30fps.
 // Shot list (global frames). Cross-cut shots shrink 75 → 60 → 45 → 30 → 15 → 15.
@@ -128,8 +127,6 @@ const TitleShot: React.FC = () => {
   );
 };
 
-const seq = (r: readonly [number, number]) => ({ from: r[0], durationInFrames: r[1] - r[0] });
-
 /** A short optical bridge keeps adjacent shots from feeling like unrelated hard cuts. */
 const CutBridges: React.FC = () => {
   const f = useCurrentFrame();
@@ -151,50 +148,45 @@ const CutBridges: React.FC = () => {
 
 export const ConceptA: React.FC = () => {
   const copy = useCopy();
-  useFontsReady();
   return (
-    <AbsoluteFill style={{ backgroundColor: "#000" }}>
-      <Audio src={staticFile("teaser-01/audio/teaser-bgm-action.wav")} />
-      <Sequence {...seq(A.open)} premountFor={15}>
+    <CinemaStage tracks={["teaser-01/audio/teaser-bgm-action.wav"]}>
+      <Shot frames={A.open}>
         <Wide from={A.open[0]} horizon={false} />
-      </Sequence>
-      <Sequence {...seq(A.second)} premountFor={15}>
+      </Shot>
+      <Shot frames={A.second}>
         <Wide from={A.second[0]} horizon={false} />
         <SweepLine text={copy.day} start={22} sweepFrames={40} y={120} fs={64} />
-      </Sequence>
-      <Sequence {...seq(A.c1)} premountFor={15}>
+      </Shot>
+      <Shot frames={A.c1}>
         <Wide from={A.c1[0]} />
-      </Sequence>
-      <Sequence {...seq(A.c2)} premountFor={15}>
+      </Shot>
+      <Shot frames={A.c2}>
         <CloseUp rgb={RGB_A} r={64} dur={60} text={copy.lineA} left />
-      </Sequence>
-      <Sequence {...seq(A.c3)} premountFor={15}>
+      </Shot>
+      <Shot frames={A.c3}>
         <CloseUp rgb={RGB_B} r={64} dur={45} text={copy.lineB} />
-      </Sequence>
-      <Sequence {...seq(A.c4)} premountFor={15}>
+      </Shot>
+      <Shot frames={A.c4}>
         <Wide from={A.c4[0]} />
-      </Sequence>
-      <Sequence {...seq(A.c5)} premountFor={15}>
+      </Shot>
+      <Shot frames={A.c5}>
         <CloseUp rgb={RGB_A} r={110} dur={15} left />
-      </Sequence>
-      <Sequence {...seq(A.c6)} premountFor={15}>
+      </Shot>
+      <Shot frames={A.c6}>
         <CloseUp rgb={RGB_B} r={110} dur={15} />
-      </Sequence>
-      <Sequence {...seq(A.merge)} premountFor={15}>
+      </Shot>
+      <Shot frames={A.merge}>
         <MergeShot />
-      </Sequence>
-      <Sequence {...seq(A.silence)}>
-        <Black />
-      </Sequence>
-      <Sequence {...seq(A.ring)} premountFor={15}>
+      </Shot>
+      <Shot frames={A.silence} />
+      <Shot frames={A.ring}>
         <RingShot />
-      </Sequence>
-      <Sequence {...seq(A.title)} premountFor={15}>
+      </Shot>
+      <Shot frames={A.title}>
         <TitleShot />
-      </Sequence>
+      </Shot>
       <CutBridges />
-      <CinemaOverlays letterboxHeight={138} grainOpacity={0.05} />
-    </AbsoluteFill>
+    </CinemaStage>
   );
 };
 

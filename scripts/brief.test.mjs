@@ -1,0 +1,68 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {planBrief} from './brief.mjs';
+
+test('Korean directions set format and style while the sentences supply the titles', () => {
+  assert.deepEqual(planBrief('12초 세로 릴스, 강렬하게: 첫눈이 내린다. 밤거리가 빛난다.'), {
+    format: 'portrait', style: 'bold', fps: 30,
+    scenes: [{title: '첫눈이 내린다.', frames: 180}, {title: '밤거리가 빛난다.', frames: 180}],
+  });
+  assert.equal(planBrief('봄 신상 향수, 12초 세로 릴스로 만들어줘').scenes[0].title, '봄 신상 향수');
+});
+
+test('English options override inference and the final cut lands on the requested frame', () => {
+  const request = 'Create a 2-minute cinematic vertical video about the harbor. Boats sail. Lights fade.';
+  assert.equal(planBrief(request).scenes[0].title, 'the harbor.');
+  const explicit = planBrief(request, {seconds: '2', fps: '25', format: 'square', style: 'editorial'});
+  assert.deepEqual([explicit.format, explicit.style, explicit.fps], ['square', 'editorial', 25]);
+  assert.deepEqual(explicit.scenes.map(({frames}) => frames), [17, 16, 17]);
+});
+
+test('literal copy can include directions, pipe characters and line breaks', () => {
+  const plan = planBrief('정사각형 25fps 1.5초 문구: 세로로 부는 바람 | 북쪽\n30 seconds later');
+  assert.equal(plan.format, 'square');
+  assert.deepEqual(plan.scenes, [{title: '세로로 부는 바람 | 북쪽', frames: 19}, {title: '30 seconds later', frames: 19}]);
+});
+
+test('a single subject stays a single card and long sentences wrap on words', () => {
+  assert.equal(planBrief('파도').scenes[0].title, '파도');
+  assert.equal(planBrief('세로수길의 창').format, 'landscape');
+  assert.equal(planBrief('🎬'.repeat(96)).scenes.length, 1);
+  const text = 'spring '.repeat(45).trim();
+  const titles = planBrief(text).scenes.map(scene => scene.title);
+  assert.equal(titles.join(' '), text);
+  assert.ok(titles.every(title => title.length <= 96));
+});
+
+test('empty copy, unsupported controls and impractical input are rejected', () => {
+  for (const request of ['', '12초 세로 영상 만들어줘', 'copy:', '🌿'.repeat(97)]) {
+    assert.throws(() => planBrief(request));
+  }
+  for (const invalid of [{seconds: -1}, {seconds: 301}, {seconds: 'NaN'}, {fps: 60}, {format: 'auto'}, {style: 'auto'}]) {
+    assert.throws(() => planBrief('파도', invalid));
+  }
+});
+
+
+test('everyday requests leave the subject as usable copy in Korean and English', () => {
+  const cases = [
+    ['카페 신메뉴 소개하는 10초짜리 세로 영상 만들어줘', '카페 신메뉴'],
+    ['Make a 10-second vertical video about our new coffee', 'our new coffee'],
+    ['10초짜리 릴스 하나 만들어줘. 주제는 새로 문 여는 동네 책방이야.', '새로 문 여는 동네 책방'],
+    ['10초 세로 릴스 만들어줘 메시지는 새로운 시작', '새로운 시작'],
+    ['겨울밤 산책을 주제로 10초짜리 쇼츠 하나 만들어줘', '겨울밤 산책'],
+  ];
+  for (const [prompt, title] of cases) {
+    const plan = planBrief(prompt);
+    assert.equal(plan.format, 'portrait');
+    assert.deepEqual(plan.scenes, [{title, frames: 300}]);
+  }
+});
+
+test('quoted copy and dates stay intact and explicit shape wins over platform', () => {
+  const plan = planBrief('정사각형 릴스. “세로 영상 30초, 2026.12.05.”라는 문구로 5초짜리 영상 만들어줘');
+  assert.equal(plan.format, 'square');
+  assert.deepEqual(plan.scenes, [{title: '세로 영상 30초, 2026.12.05.', frames: 150}]);
+  assert.deepEqual(planBrief('Turn "Meet at 10:30." into a 10-second vertical reel.').scenes,
+    [{title: 'Meet at 10:30.', frames: 300}]);
+});

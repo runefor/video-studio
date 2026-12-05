@@ -1,9 +1,8 @@
 import React from "react";
-import { AbsoluteFill, Audio, Easing, Img, Sequence, staticFile, useCurrentFrame } from "remotion";
-import { CinemaOverlays } from "../../../shared/CinemaOverlays";
+import { AbsoluteFill, Easing, Img, staticFile, useCurrentFrame } from "remotion";
+import { CinemaStage } from "../../../shared/CinemaStage";
 import { useCopy } from "../../../shared/copy";
-import { useFontsReady } from "../../../shared/useFontsReady";
-import { FocusLine, lerp, NameMerge } from "./common";
+import { Shot, FocusLine, lerp, NameMerge } from "./common";
 
 export const HN = { total: 600, reveal: [0, 180], walk: [180, 390], title: [390, 600] } as const;
 
@@ -19,12 +18,20 @@ const HumanScene: React.FC = () => {
 
 export const ConceptH: React.FC = () => {
   const copy = useCopy();
-  useFontsReady();
-  return <AbsoluteFill style={{ backgroundColor: "#000" }}>
-    <Audio src={staticFile("teaser-01/audio/teaser-bgm-action.wav")} />
-    <Sequence from={HN.reveal[0]} durationInFrames={180} premountFor={15}><HumanScene /><FocusLine text={copy.day} start={28} end={150} y={-280} fs={68} tracking={0.26} /></Sequence>
-    <Sequence from={HN.walk[0]} durationInFrames={210} premountFor={15}><HumanScene /><FocusLine text={copy.lineA} start={20} end={100} x={-280} y={-90} fs={78} /><FocusLine text={copy.lineB} start={100} end={180} x={280} y={20} fs={78} /><FocusLine text={copy.merge} start={180} end={200} y={-210} fs={66} tracking={0.45} /></Sequence>
-    <Sequence from={HN.title[0]} durationInFrames={210} premountFor={15}><HumanScene /><NameMerge withCopy tagline dur={210} /></Sequence>
-    <CinemaOverlays letterboxHeight={138} grainOpacity={0.05} />
-  </AbsoluteFill>;
+  return <CinemaStage tracks={["teaser-01/audio/teaser-bgm-action.wav"]}>
+    <Shot frames={HN.reveal}>
+      <HumanScene />
+      <FocusLine text={copy.day} start={28} end={150} y={-280} fs={68} tracking={0.26} />
+    </Shot>
+    <Shot frames={HN.walk}>
+      <HumanScene />
+      <FocusLine text={copy.lineA} start={20} end={100} x={-280} y={-90} fs={78} />
+      <FocusLine text={copy.lineB} start={100} end={180} x={280} y={20} fs={78} />
+      <FocusLine text={copy.merge} start={180} end={200} y={-210} fs={66} tracking={0.45} />
+    </Shot>
+    <Shot frames={HN.title}>
+      <HumanScene />
+      <NameMerge withCopy tagline dur={210} />
+    </Shot>
+  </CinemaStage>;
 };

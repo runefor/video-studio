@@ -1,9 +1,8 @@
 import React from "react";
-import { AbsoluteFill, Audio, Easing, Sequence, staticFile, useCurrentFrame } from "remotion";
-import { CinemaOverlays } from "../../../shared/CinemaOverlays";
+import { AbsoluteFill, Easing, useCurrentFrame } from "remotion";
+import { CinemaStage } from "../../../shared/CinemaStage";
 import { useCopy } from "../../../shared/copy";
-import { useFontsReady } from "../../../shared/useFontsReady";
-import { Black, Corona, FocusLine, H, lerp, NameMerge, Orb, Stars, W } from "./common";
+import { Shot, Corona, FocusLine, H, lerp, NameMerge, Orb, Stars, W } from "./common";
 
 export const S = { total: 540, open: [0, 120], converge: [120, 270], eclipse: [270, 390], silence: [390, 406], title: [406, 540] } as const;
 
@@ -29,15 +28,25 @@ const Eclipse: React.FC = () => {
 
 export const ConceptS: React.FC = () => {
   const copy = useCopy();
-  useFontsReady();
-  return <AbsoluteFill style={{ backgroundColor: "#000" }}>
-    <Audio src={staticFile("teaser-01/audio/bgm-galactic-s.wav")} />
-    <Audio src={staticFile("teaser-01/audio/vo-001-s.wav")} />
-    <Sequence from={S.open[0]} durationInFrames={S.open[1] - S.open[0]} premountFor={15}><LightField phase={0} /><FocusLine text={copy.day} start={20} end={106} y={-180} fs={68} /></Sequence>
-    <Sequence from={S.converge[0]} durationInFrames={S.converge[1] - S.converge[0]} premountFor={15}><LightField phase={120} /><FocusLine text={copy.lineA} start={8} end={66} x={-260} y={-60} fs={78} /><FocusLine text={copy.lineB} start={52} end={116} x={260} y={80} fs={78} /><FocusLine text={copy.merge} start={112} end={148} y={-210} fs={66} tracking={0.45} /></Sequence>
-    <Sequence from={S.eclipse[0]} durationInFrames={S.eclipse[1] - S.eclipse[0]} premountFor={15}><Eclipse /><FocusLine text={copy.sub} start={28} end={112} y={170} fs={56} weight={300} tracking={0.32} /></Sequence>
-    <Sequence from={S.silence[0]} durationInFrames={S.silence[1] - S.silence[0]}><Black /></Sequence>
-    <Sequence from={S.title[0]} durationInFrames={S.title[1] - S.title[0]} premountFor={15}><Eclipse /><NameMerge dur={S.title[1] - S.title[0]} /></Sequence>
-    <CinemaOverlays letterboxHeight={138} grainOpacity={0.05} />
-  </AbsoluteFill>;
+  return <CinemaStage tracks={["teaser-01/audio/bgm-galactic-s.wav", "teaser-01/audio/vo-001-s.wav"]}>
+    <Shot frames={S.open}>
+      <LightField phase={0} />
+      <FocusLine text={copy.day} start={20} end={106} y={-180} fs={68} />
+    </Shot>
+    <Shot frames={S.converge}>
+      <LightField phase={120} />
+      <FocusLine text={copy.lineA} start={8} end={66} x={-260} y={-60} fs={78} />
+      <FocusLine text={copy.lineB} start={52} end={116} x={260} y={80} fs={78} />
+      <FocusLine text={copy.merge} start={112} end={148} y={-210} fs={66} tracking={0.45} />
+    </Shot>
+    <Shot frames={S.eclipse}>
+      <Eclipse />
+      <FocusLine text={copy.sub} start={28} end={112} y={170} fs={56} weight={300} tracking={0.32} />
+    </Shot>
+    <Shot frames={S.silence} />
+    <Shot frames={S.title}>
+      <Eclipse />
+      <NameMerge dur={S.title[1] - S.title[0]} />
+    </Shot>
+  </CinemaStage>;
 };

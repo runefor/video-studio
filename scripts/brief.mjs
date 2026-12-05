@@ -1,0 +1,103 @@
+// Only the instruction portion is interpreted. After "문구:" or "copy:" the text is literal.
+const formats = {
+  landscape: /16\s*:\s*9|가로(?:형)?|\b(?:landscape|widescreen|horizontal)\b/i,
+  portrait: /9\s*:\s*16|세로(?:형)?|\b(?:portrait|vertical)\b/i,
+  square: /1\s*:\s*1|정사각형|\bsquare\b/i,
+};
+const shortVideo = /(?:유튜브\s*)?(?:쇼츠|숏츠)|(?:인스타(?:그램)?\s*)?릴스|틱톡|\b(?:(?:youtube\s+)?shorts|(?:instagram\s+)?reels?|tiktok)\b/i;
+const styles = {
+  cinema: /시네마틱(?:하게|한)?|영화처럼|감성적(?:으로|인)?|따뜻한\s*(?:느낌|분위기|톤)|\bcinematic\b/i,
+  editorial: /에디토리얼|잡지처럼|미니멀(?:하게|한)?|\b(?:editorial|minimalist)\b/i,
+  bold: /강렬(?:하게|한)?|대담(?:하게|한)?|\b(?:bold|punchy|energetic)\b/i,
+};
+
+// Accept Korean particles without matching a substring of a longer Korean word.
+function term(rule, flags) {
+  return new RegExp(`(?:${rule.source})(?:\\s*(?:스타일|분위기|느낌))?(?:용)?(?:으로|로)?(?![가-힣a-zA-Z0-9])`, flags);
+}
+
+function choice(name, value, rules, instructions, fallback) {
+  const selected = value ?? Object.keys(rules).find(key => term(rules[key], 'i').test(instructions)) ?? fallback;
+  if (!Object.hasOwn(rules, selected)) throw new Error(`${name} must be ${Object.keys(rules).join(", ")}`);
+  return selected;
+}
+
+const duration = /(?<![\d.])(?<!(?:\d|한|두|세|네|열)\s*시\s*)(-?\d+(?:\.\d+)?)[\s-]*(초(?:짜리|간|로)?|분(?:짜리|간|으로)?|seconds?\b|secs?\b|s\b|minutes?\b|mins?\b)/i;
+const frameRate = /(\d+(?:\.\d+)?)\s*fps\b/i;
+
+// An explicit caption can mention an aspect ratio, time or style as part of its text.
+function readBrief(prompt) {
+  const marker = /(?:화면\s*문구|문구|자막|카피|on-screen text|\bcopy|\bcaption)\s*[:：]/i.exec(prompt);
+  if (marker) return {instructions: prompt.slice(0, marker.index), copy: prompt.slice(marker.index + marker[0].length)};
+  const quotes = [...prompt.matchAll(/“([^”]+)”|"([^"]+)"|‘([^’]+)’|(?<!\p{L})'([^'\n]+)'(?!\p{L})/gu)];
+  if (quotes.length) {
+    const instructions = quotes.reduce((remaining, quote) => remaining.replace(quote[0], ' '), prompt);
+    if (!instructions.trim() || /(?:문구|자막|메시지|카피|라는\s*문장|\b(?:text|caption|title|words|copy)\b|^\s*turn\s+into\b)/i.test(instructions)) {
+      return {instructions, copy: quotes.map(quote => quote.slice(1).find(Boolean)).join('\n')};
+    }
+  }
+  return {instructions: prompt};
+}
+
+function removeDirections(instructions) {
+  let text = instructions.replace(duration, ' ').replace(frameRate, ' ');
+  for (const rule of [...Object.values(formats), ...Object.values(styles), shortVideo]) {
+    text = text.replace(term(rule, 'gi'), ' ');
+  }
+  return text;
+}
+
+function cleanRequest(sentence) {
+  const text = sentence
+    .replace(/^.*?(?:만들어\s*(?:주세요|줘요?)|부탁(?:해요?)?)\s*[,.:：]?\s*(?:메시지는|주제는)\s+/, '')
+    .replace(/^\s*(?:please\s+)?(?:make|create|generate|produce)\s+(?:(?:me\s+)?an?\s+)?/i, '')
+    .replace(/^\s*(?:(?:an?|short)\s+)*(?:video|film|teaser|trailer|clip)\b\s*/i, '')
+    .replace(/^\s*(?:with\s+\w+\s+scenes\s+)?(?:about|of|for|on|showing)\s+/i, '')
+    .replace(/^\s*(?:주제는|메시지는|영상으로|티저로|(?:영상|티저|트레일러)\s*[:：])\s*/, '')
+    .replace(/(?:\s*(?:하나|좀))?\s*(?:만들어\s*(?:주세요|줘요?|봐)|만들기|제작해\s*(?:주세요|줘요?)|부탁(?:해요?)?|해\s*줘요?)\s*[.!?。]*\s*$/i, '')
+    .replace(/(?:짧은\s*)?(?:동영상|영상|비디오|티저|트레일러|숏폼)(?:을|를|으로|로)?\s*[,.:：!-]?\s*$/i, '')
+    .replace(/(?:[을를]\s*)?(?:담은|알리는|소개하는|소개해|홍보하는|주제로|보여주는)\s*$/i, '')
+    .replace(/(?:이야|야)\s*[.!?。]?\s*$/, match => /주제는/.test(sentence) ? '' : match);
+  return text.replace(/(?:[,，:：]\s*)+(?=[.!?。]?\s*$)/g, '').replace(/^[\s,:：]+|[\s,:：]+$/g, '');
+}
+
+function sceneTitles(text, literal) {
+  const titles = [];
+  for (const line of text.split(/\r?\n|\s*→\s*|(?<=[.!?。！？])\s+(?=\S)/u)) {
+    const sentence = (literal ? line : cleanRequest(line.replace(/^\s*(?:[-*•]\s+|\d+[.)]\s+)/, '')))
+      .trim().replace(/\s+/g, ' ');
+    if (!sentence || !/[\p{L}\p{N}\p{S}]/u.test(sentence)) continue;
+    let title = '';
+    for (const word of sentence.split(' ')) {
+      if ([...word].length > 96) throw new Error('A word exceeds 96 characters. Add a space or line break.');
+      if (title && [...title].length + [...word].length + 1 > 96) {
+        titles.push(title);
+        title = '';
+      }
+      title = title ? `${title} ${word}` : word;
+    }
+    titles.push(title);
+  }
+  return titles;
+}
+
+export function planBrief(prompt, options = {}, defaults = {}) {
+  if (typeof prompt !== 'string' || (!prompt.trim() && !defaults.mediaOnly)) throw new Error('Enter a topic or on-screen copy.');
+  const {instructions, copy} = readBrief(prompt.trim());
+  const titles = sceneTitles(copy ?? removeDirections(instructions), copy !== undefined);
+  if (!titles.length && defaults.mediaOnly) titles.push(undefined);
+  if (!titles.length) throw new Error('Add a subject or write the on-screen text after "문구:" or "copy:".');
+  const format = choice('format', options.format, formats, instructions, term(shortVideo, 'i').test(instructions) ? 'portrait' : (defaults.format ?? 'landscape'));
+  const style = choice('style', options.style, styles, instructions, defaults.style ?? 'cinema');
+  const fps = Number(options.fps ?? frameRate.exec(instructions)?.[1] ?? 30);
+  if (![25, 30].includes(fps)) throw new Error('fps must be 25 or 30');
+  const match = duration.exec(instructions);
+  const defaultSeconds = titles.length === 1 ? (defaults.seconds ?? 4) : Math.min(300, Math.max(defaults.seconds ?? 0, titles.length * 4));
+  const inferred = match ? Number(match[1]) * (/^(분|min)/i.test(match[2]) ? 60 : 1) : defaultSeconds;
+  const seconds = Number(options.seconds ?? inferred);
+  if (!Number.isFinite(seconds) || seconds < 1 || seconds > 300) throw new Error('seconds must be between 1 and 300');
+  const frames = Math.round(seconds * fps);
+  if (titles.length > frames) throw new Error('Too many scenes for this duration.');
+  const boundary = index => Math.round(frames * index / titles.length);
+  return {format, style, fps, scenes: titles.map((title, i) => ({...(title && {title}), frames: boundary(i + 1) - boundary(i)}))};
+}
