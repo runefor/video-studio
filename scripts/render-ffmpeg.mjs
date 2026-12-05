@@ -20,13 +20,14 @@ function emWidth(char) {
   return 1.05;
 }
 
+const lineWidth = (s) => Array.from(graphemes.segment(s), ({ segment }) => emWidth(segment)).reduce((a, b) => a + b, 0);
+
 function wrap(text, maxEm) {
-  const width = (s) => Array.from(graphemes.segment(s), ({ segment }) => emWidth(segment)).reduce((a, b) => a + b, 0);
   return text.split(/\r?\n/).flatMap((paragraph) => {
     const lines = [];
     let line = "", used = 0;
     for (const word of paragraph.trim().split(/\s+/)) {
-      if (line && used + emWidth(" ") + width(word) <= maxEm) {
+      if (line && used + emWidth(" ") + lineWidth(word) <= maxEm) {
         line += " ";
         used += emWidth(" ");
       } else if (line) {
@@ -48,17 +49,22 @@ function wrap(text, maxEm) {
   });
 }
 
-function typography(title, body, w, h, anchor) {
+export function sceneTextLayout(scene, copy, style, w, h) {
+  const title = scene.title && copy[scene.title], body = scene.body && copy[scene.body];
+  if (!title && !body) return [];
+  const { anchor } = styles[style];
+  const x = Math.round(w * 0.085);
   const short = Math.min(w, h);
   const gap = Math.round(short * 0.034);
   let size = Math.round(Math.min(short * 0.098, w * 0.085));
   while (size >= 1) {
-    const blocks = [[title, size], [body, Math.max(1, Math.round(size * 0.48))]]
+    const blocks = [[title, size, "title"], [body, Math.max(1, Math.round(size * 0.48)), "body"]]
       .filter(([value]) => value)
-      .map(([value, px]) => {
+      .map(([value, px, role]) => {
         const lines = wrap(value, w * 0.81 / px);
         const leading = Math.round(px * 1.28);
-        return { lines, px, leading, height: px + (lines.length - 1) * leading };
+        return { role, lines, px, leading, height: px + (lines.length - 1) * leading,
+          width: Math.max(...lines.map(lineWidth)) * px, travel: Math.round(px * 0.2) };
       });
     const total = blocks.reduce((sum, block) => sum + block.height, (blocks.length - 1) * gap);
     if (total <= h * 0.78) {
@@ -66,7 +72,7 @@ function typography(title, body, w, h, anchor) {
       return blocks.map((block) => {
         const y = top;
         top += block.height + gap;
-        return { ...block, y };
+        return { ...block, x, y };
       });
     }
     size = Math.min(size - 1, Math.max(1, Math.floor(size * 0.92)));
@@ -156,13 +162,29 @@ function cameraWindow(technique, frames) {
   return `perspective=x0=${left}:y0=${top}:x1=${right}:y1=${top}:x2=${left}:y2=${bottom}:x3=${right}:y3=${bottom}:sense=source:eval=frame`;
 }
 
-function sceneVideo({ cwd, scene, plan, copy, assetsDir, w, h, index, fonts, showText }) {
-  const { ink, accent, serif, anchor } = styles[plan.style];
+function stillInput(file) {
+  const image2 = /\.(?:jpe?g|jfif|png|webp|bmp|tiff?|ppm)$/i.test(file);
+  return ["-protocol_whitelist", "file,pipe", ...(image2 ? ["-f", "image2", "-pattern_type", "none"] : []), "-i", file];
+}
+
+export function logoBox(w, h) {
+  const edge = Math.min(w, h);
+  return { x: Math.round(w * 0.085), y: Math.round(h * 0.12), width: even(edge * 0.18), height: even(edge * 0.08) };
+}
+
+function sceneVideo({ cwd, scene, plan, copy, assetsDir, w, h, index, fonts, showText, logo, frames }) {
+  const { ink, accent, serif } = styles[plan.style];
   const visual = scene.image || scene.video;
   let input, filters;
   if (visual) {
-    input = ["-stream_loop", "-1", "-protocol_whitelist", "file,pipe", "-i", join(assetsDir, visual)];
-    filters = [`fps=${plan.fps}`, `scale=${w}:${h}:force_original_aspect_ratio=increase`, `crop=${w}:${h}`];
+    const file = join(assetsDir, visual);
+    input = scene.image ? stillInput(file) : ["-stream_loop", "-1", "-protocol_whitelist", "file,pipe", "-i", file];
+    const cover = [`scale=${w}:${h}:force_original_aspect_ratio=increase`, `crop=${w}:${h}`];
+    // Loop a decoded still, including images in containers (HEIF/AVIF). Looping
+    // the input demuxer instead can spin forever on an ordinary single JPEG.
+    filters = scene.image
+      ? ["trim=end_frame=1", ...cover, "loop=loop=-1:size=1:start=0", `settb=1/${plan.fps}`, "setpts=N", `fps=${plan.fps}`]
+      : [`fps=${plan.fps}`, ...cover];
   } else {
     makePlate(cwd, plan.style, even(w * 0.5), even(h * 0.5), index);
     input = ["-framerate", String(plan.fps), "-loop", "1", "-i", "backdrop.ppm"];
@@ -171,15 +193,14 @@ function sceneVideo({ cwd, scene, plan, copy, assetsDir, w, h, index, fonts, sho
       : [`scale=${even(w * 1.10)}:${even(h * 1.10)}:flags=bicubic`, `crop=${w}:${h}:x='(iw-ow)*${drift}':y='(ih-oh)*(1-${drift})'`];
   }
   if (scene.technique && scene.technique !== "locked") filters.push(cameraWindow(scene.technique, scene.frames));
-  if (showText && visual) filters.push("drawbox=color=black@0.62:t=fill");
+  const blocks = showText ? sceneTextLayout(scene, copy, plan.style, w, h) : [];
+  if (blocks.length && visual) filters.push("drawbox=color=black@0.62:t=fill");
   filters.push("setsar=1");
-  const x = Math.round(w * 0.085);
-  const blocks = showText ? typography(copy[scene.title], scene.body && copy[scene.body], w, h, anchor) : [];
-  for (const [i, { lines, px, leading, y }] of blocks.entries()) {
-    const font = i === 0 && serif ? fonts.serif : fonts.sans;
-    const color = visual ? (i ? "e6e5df" : "ffffff") : (i ? accent : ink);
+  for (const [i, { role, lines, px, leading, x, y, travel }] of blocks.entries()) {
+    const isTitle = role === "title";
+    const font = isTitle && serif ? fonts.serif : fonts.sans;
+    const color = visual ? (isTitle ? "ffffff" : "e6e5df") : (isTitle ? ink : accent);
     const enter = Math.max(1, Math.min(scene.frames / 3, plan.fps * 0.45));
-    const travel = Math.round(px * 0.2);
     for (const [j, line] of lines.entries()) {
       // Each line has an explicit baseline spacing. Prompt text never enters the filter language.
       const file = `text-${i}-${j}.txt`;
@@ -189,29 +210,47 @@ function sceneVideo({ cwd, scene, plan, copy, assetsDir, w, h, index, fonts, sho
     }
   }
   const segment = `scene-${index}.mp4`;
-  ffmpeg(cwd, ["-filter_threads", "2", ...input, "-map", "0:v:0", "-an", "-vf", filters.join(","),
-    "-frames:v", String(scene.frames), "-c:v", "libx264", "-threads", "2", "-preset", "veryfast",
+  let stream = ["-map", "0:v:0", "-vf", filters.join(",")];
+  if (logo) {
+    const box = logoBox(w, h);
+    input.push(...stillInput(join(assetsDir, logo)));
+    const graph = `[0:v:0]${filters.join(",")}[base];[1:v:0]scale=${box.width}:${box.height}:force_original_aspect_ratio=decrease[logo];[base][logo]overlay=x=${box.x}:y=${box.y}:repeatlast=1[out]`;
+    stream = ["-filter_complex_threads", "2", "-filter_complex", graph, "-map", "[out]"];
+  }
+  ffmpeg(cwd, ["-filter_threads", "2", ...input, ...stream, "-an",
+    "-frames:v", String(frames), "-c:v", "libx264", "-threads", "2", "-preset", "veryfast",
     "-crf", "19", "-pix_fmt", "yuv420p", "-bf", "0", "-video_track_timescale", "90000", segment]);
   return segment;
 }
 
-export function renderFFmpeg({ plan, copy, assetsDir, output, scale = 1, showText = true }) {
+export function renderFFmpeg({ plan, copy, assetsDir, output, scale = 1, showText = true, maxFrames, sceneOffset = 0 }) {
   if (!Number.isFinite(scale) || scale <= 0 || scale > 1) throw new Error("scale must be in (0, 1].");
   const { width, height, durationInFrames } = validatePlan(plan);
   validateCopy(plan, copy);
+  if (maxFrames !== undefined && (!Number.isSafeInteger(maxFrames) || maxFrames < 1)) throw new Error("maxFrames must be a positive integer.");
+  if (!Number.isSafeInteger(sceneOffset) || sceneOffset < 0) throw new Error("sceneOffset must be a nonnegative integer.");
+  const renderedFrames = Math.min(durationInFrames, maxFrames ?? durationInFrames);
   const w = even(width * scale), h = even(height * scale);
   const target = resolve(output);
   mkdirSync(dirname(target), { recursive: true });
   const cwd = mkdtempSync(join(dirname(target), ".render-"));
   try {
-    const fonts = showText ? { serif: stageFont(cwd, "serif"), sans: stageFont(cwd, "sans") } : null;
-    const entries = plan.scenes.map((scene, index) => {
-      const segment = sceneVideo({ cwd, scene, plan, copy, assetsDir: resolve(assetsDir), w, h, index, fonts, showText });
-      return `file ${segment}\nduration ${(scene.frames / plan.fps).toFixed(9)}`;
-    });
+    const needsFonts = showText && plan.scenes.some(scene => scene.title || scene.body);
+    const fonts = needsFonts ? { serif: stageFont(cwd, "serif"), sans: stageFont(cwd, "sans") } : null;
+    const entries = [];
+    let remaining = renderedFrames;
+    for (const [i, scene] of plan.scenes.entries()) {
+      const frames = Math.min(remaining, scene.frames);
+      const logo = i === plan.scenes.length - 1 ? plan.logo : undefined;
+      const segment = sceneVideo({ cwd, scene, plan, copy, assetsDir: resolve(assetsDir), w, h,
+        index: sceneOffset + i, fonts, showText, logo, frames });
+      entries.push(`file ${segment}\nduration ${(frames / plan.fps).toFixed(9)}`);
+      remaining -= frames;
+      if (!remaining) break;
+    }
     writeFileSync(join(cwd, "scenes.txt"), entries.join("\n") + "\n");
     const args = ["-f", "concat", "-safe", "1", "-i", "scenes.txt"];
-    const duration = durationInFrames / plan.fps;
+    const duration = renderedFrames / plan.fps;
     const tracks = [];
     for (const [role, file] of [["music", plan.music], ["voiceover", plan.voiceover]]) {
       if (!file) continue;

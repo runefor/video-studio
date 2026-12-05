@@ -19,7 +19,7 @@ function escapeText(value) {
 // Use generated filenames everywhere in HTML, including the CLI's media extractor.
 function sources(plan, assetsDir) {
   const files = new Map();
-  for (const path of [plan.music, plan.voiceover, ...plan.scenes.map(s => s.image ?? s.video)]) {
+  for (const path of [plan.logo, plan.music, plan.voiceover, ...plan.scenes.map(s => s.image ?? s.video)]) {
     if (!path || files.has(path)) continue;
     const ext = extname(path).toLowerCase();
     if (!/^\.[a-z0-9]+$/.test(ext)) throw new Error(`Media needs a filename extension: ${path}`);
@@ -49,15 +49,20 @@ function documentFor(plan, copy, files, {width, height, durationInFrames, fps}) 
       const to = { ...cameraPose(technique, count > 1 ? 1 : 0), duration: (count - 1) / fps, ease: "none" };
       cameraTweens.push(`timeline.fromTo("#${id}", ${JSON.stringify(from)}, ${JSON.stringify(to)}, ${start});`);
     }
-    const titleSize = Math.min(109, Math.floor((width * .78) / Math.ceil(Math.sqrt([...copy[title]].length * 1.45))));
+    const titleSize = title ? Math.min(109, Math.floor((width * .78) / Math.ceil(Math.sqrt([...copy[title]].length * 1.45)))) : 0;
     const bodySize = body ? Math.min(48, Math.floor((width * .78) / Math.ceil(Math.sqrt([...copy[body]].length * 1.6)))) : 0;
     return `${media}
-<section id="scene-${i}" ${timing} data-track-index="1" data-track-kind="graphics" data-media="${Boolean(path)}">
+<section id="scene-${i}" ${timing} data-track-index="1" data-track-kind="graphics" data-media="${Boolean(path)}"${path && !title && !body ? ' style="background:transparent"' : ""}>
   ${shape}
-  <div class="words"><h1 style="font-size:${titleSize}px">${escapeText(copy[title])}</h1>
+  <div class="words">${title ? `<h1 style="font-size:${titleSize}px">${escapeText(copy[title])}</h1>` : ""}
   ${body ? `<p style="font-size:${bodySize}px">${escapeText(copy[body])}</p>` : ""}</div>
 </section>`;
   });
+  if (plan.logo) {
+    const last = plan.scenes.at(-1).frames / fps;
+    const unit = Math.min(width, height);
+    clips.push(`<img id="end-logo" class="clip" data-track-index="4" data-start="${(durationInFrames - plan.scenes.at(-1).frames) / fps}" data-duration="${last}" src="assets/${files.get(plan.logo).name}" alt="" style="inset:12% auto auto 8.5%;width:${unit * .18}px;height:${unit * .08}px;object-fit:contain;object-position:left top">`);
+  }
   for (const [id, path, volume] of [["music", plan.music, plan.voiceover ? .2 : .55], ["voice", plan.voiceover, 1]]) {
     if (path) clips.push(`<audio id="${id}" class="clip" data-start="0" data-duration="${seconds}" data-track-index="${id === "music" ? 2 : 3}" data-volume="${volume}" src="assets/${files.get(path).name}"${id === "music" ? " loop" : ""}></audio>`);
   }

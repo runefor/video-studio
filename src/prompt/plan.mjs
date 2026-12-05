@@ -22,6 +22,7 @@ export const validatePlan = (props) => {
   if (!["cinema", "editorial", "bold"].includes(props.style)) throw new Error("Use cinema, editorial or bold for style");
   if (![25, 30].includes(props.fps)) throw new Error("Use 25 or 30 for fps");
   if (!Array.isArray(props.scenes) || !props.scenes.length) throw new Error("Add at least one scene");
+  checkAsset(props.logo);
   checkAsset(props.music);
   checkAsset(props.voiceover);
   const keys = props.scenes.flatMap((scene, i) => {
@@ -31,7 +32,8 @@ export const validatePlan = (props) => {
     if (scene.image !== undefined && scene.video !== undefined) throw new Error(`${label} can have one background image or video`);
     checkAsset(scene.image);
     checkAsset(scene.video);
-    const fields = scene.body === undefined ? [scene.title] : [scene.title, scene.body];
+    const fields = [scene.title, scene.body].filter(key => key !== undefined);
+    if (!fields.length && !scene.image && !scene.video && !(props.logo && i === props.scenes.length - 1)) throw new Error(`${label} needs text or media`);
     if (fields.some(k => typeof k !== "string" || !k.trim())) throw new Error(`${label} needs copy.md keys for its text`);
     return fields;
   });
