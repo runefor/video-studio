@@ -68,8 +68,8 @@ function copyLines(basic, prompt) {
   if (/(?:문구|자막|카피|copy|caption|on-screen text)\s*[:：]|[“"‘]/i.test(prompt)) return lines;
   return lines.flatMap(line => {
     const text = line
-      .replace(/(?:이\s*)?(?:첨부한\s*|주어진\s*)?(?:사진|자료|영상|파일|소재|클립)(?:들|\s*폴더)?(?:로|으로|를\s*이용해서|을\s*사용해)\s*/g, "")
-      .replace(/\b(?:from|using|with)\s+(?:these|the|my)\s+(?:clips|photos|images|files)\b/gi, "").trim();
+      .replace(/(?:이\s*)?(?:폴더(?:에\s*있는|의)?\s*)?(?:첨부한\s*|주어진\s*)?(?:사진|자료|영상|파일|소재|클립)(?:들|\s*폴더)?(?:\s*(?:\d+|한|두|세|네|다섯)\s*(?:장|개))?(?:로|으로|를\s*이용해서|을\s*사용해)\s*/g, "")
+      .replace(/\b(?:from|using|with)\s+(?:these|the|my)\s+(?:\d+\s+)?(?:clips|photos|images|files)\b/gi, "").trim();
     if ((!text || text !== line || /만들어|편집|만들기|\b(?:make|create)\b/i.test(prompt)) && /^(?:(?:제품|상품|행사|여행|영상|하이라이트|홍보|소개|안내|모음|편집|짧게|멋지게|부탁)|\s|[.!?]|(?:a |product |event |promo|recap|highlights?|montage))*$/i.test(text)) return [];
     // A comma before a schedule or price starts an information card. A comma in 12,000 stays literal.
     return text.split(/,\s+(?=\d{1,4}(?:[./-]\d|월|년)|(?:오전|오후|입장|참가비|가격|장소|일시)|[$₩€£]\d)/);
