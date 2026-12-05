@@ -3,7 +3,7 @@ import { loadCopy, type Copy } from "../shared/copy";
 import { validateCopy, validatePlan } from "./plan.mjs";
 
 export type Scene = {
-  frames: number; title: string; body?: string; image?: string; video?: string;
+  frames: number; title?: string; body?: string; image?: string; video?: string;
   technique?: "locked" | "push-in" | "pull-back" | "pan-right";
 };
 export type Project = {
@@ -12,6 +12,7 @@ export type Project = {
   style: "cinema" | "editorial" | "bold";
   fps: 25 | 30;
   scenes: Scene[];
+  logo?: string;
   music?: string;
   voiceover?: string;
   copy?: Copy;

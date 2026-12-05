@@ -55,7 +55,7 @@ const Shot = ({ project, scene, index, fontsReady }: { project: Project; scene: 
     easing: Easing.out(Easing.cubic), extrapolateLeft: "clamp", extrapolateRight: "clamp",
   });
   const { slug, style, copy } = project;
-  const title = copy![scene.title];
+  const title = scene.title ? copy![scene.title] : "";
   const body = scene.body && copy![scene.body];
   const media = scene.image || scene.video;
   const look = looks[style];
@@ -75,21 +75,23 @@ const Shot = ({ project, scene, index, fontsReady }: { project: Project; scene: 
   return <AbsoluteFill style={{ backgroundColor: look.ground, color: media ? "#fff" : look.paper, overflow: "hidden" }}>
     {media ? <>
       {scene.video ? <OffthreadVideo muted src={staticFile(`${slug}/${media}`)} style={mediaStyle} /> : <Img src={staticFile(`${slug}/${media}`)} style={mediaStyle} />}
-      <AbsoluteFill style={{ background: `linear-gradient(${wide ? 70 : 0}deg, rgba(9,12,16,.94) 0%, rgba(9,12,16,.72) 45%, rgba(9,12,16,.08) 100%)` }} />
+      {(title || body) && <AbsoluteFill style={{ background: `linear-gradient(${wide ? 70 : 0}deg, rgba(9,12,16,.94) 0%, rgba(9,12,16,.72) 45%, rgba(9,12,16,.08) 100%)` }} />}
     </> : <>
       <Sculpture style={style} shot={index} phase={pose ? 0 : phase} transform={transform} />
       <AbsoluteFill style={{ background: `linear-gradient(${wide && !dense ? 90 : 0}deg, ${shade})` }} />
     </>}
     {matte && <AbsoluteFill style={{ borderBlock: `${height * 0.128}px solid #080b0e` }} />}
-    <div ref={textBlock} style={{ position: "absolute", left: "8%", transformOrigin: "left bottom", transform: `scale(${fit})`, bottom: matte ? "20%" : "11%", width: textWidth, overflowWrap: "anywhere" }}>
-      <div style={{ fontFamily: serif ? '"Noto Serif KR", Georgia, serif' : '"Noto Sans KR", sans-serif', fontWeight: serif ? 600 : 500,
+    {project.logo && index === project.scenes.length - 1 && <Img src={staticFile(`${slug}/${project.logo}`)}
+      style={{position: "absolute", left: "8.5%", top: "12%", width: unit * 0.18, height: unit * 0.08, objectFit: "contain", objectPosition: "left top"}} />}
+    {(title || body) && <div ref={textBlock} style={{ position: "absolute", left: "8%", transformOrigin: "left bottom", transform: `scale(${fit})`, bottom: matte ? "20%" : "11%", width: textWidth, overflowWrap: "anywhere" }}>
+      {title && <div style={{ fontFamily: serif ? '"Noto Serif KR", Georgia, serif' : '"Noto Sans KR", sans-serif', fontWeight: serif ? 600 : 500,
         fontSize: textSize(title, textWidth, unit * 0.102, 4.4), lineHeight: 1.18, letterSpacing: serif ? "-.045em" : "-.055em",
         transform: `translateY(${unit * 0.026 * (1 - enter)}px)`, textWrap: "balance" }}>
         {title}
-      </div>
+      </div>}
       {body && <div style={{ marginTop: unit * 0.033, fontFamily: '"Noto Sans KR", sans-serif', fontWeight: 400,
         fontSize: textSize(body, textWidth, unit * 0.041, 6.2), lineHeight: 1.45, opacity: 0.74 + enter * 0.2 }}>{body}</div>}
-    </div>
+    </div>}
   </AbsoluteFill>;
 };
 
