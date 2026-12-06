@@ -38,6 +38,8 @@ test("compares real clips at identical frame/audio boundaries and binds selectio
   assert.deepEqual(JSON.parse(readFileSync(file)), plan);
   assert.equal(result.seconds, 4);
   const html = readFileSync(result.page, "utf8");
+  const manifestFile = join(dir, "choices.json");
+  assert.doesNotMatch(html + readFileSync(manifestFile, "utf8"), /조명|움직임/);
   assert.ok(html.includes(result.id));
   for (const clip of [result.a, result.b]) {
     const info = JSON.parse(run("ffprobe", ["-v","error","-show_entries","stream=codec_name,width,height,avg_frame_rate,nb_frames","-of","json",clip]));
@@ -64,6 +66,11 @@ test("compares real clips at identical frame/audio boundaries and binds selectio
   const history = readFileSync(join(dir, "history.json"), "utf8");
   assert.deepEqual(await choose(project, "b"), selected);
   assert.equal(readFileSync(join(dir, "history.json"), "utf8"), history);
+  writeFileSync(copyFile, copy.replace("조명", "수정"));
+  await assert.rejects(choose(project, "b", {id: result.id}), /바뀌었/);
+  assert.deepEqual(JSON.parse(readFileSync(file)), expected);
+  assert.equal(readFileSync(join(dir, "history.json"), "utf8"), history);
+  writeFileSync(copyFile, copy);
   const yesterday = new Date(Date.now() - 86400000);
   utimesSync(join(source, "plates.mp4"), yesterday, yesterday);
   await assert.rejects(choose(project, "a"), /바뀌었/);
@@ -71,5 +78,5 @@ test("compares real clips at identical frame/audio boundaries and binds selectio
   writeFileSync(join(source, "plates.mp4"), "이 파일은 영상이 아닙니다.");
   assert.throws(() => createChoices(project), /FFmpeg failed/);
   assert.deepEqual(readdirSync(join("out", slug, "choices")), [result.id]);
-  assert.equal(JSON.parse(readFileSync(join(dir, "choices.json"))).id, result.id);
+  assert.equal(JSON.parse(readFileSync(manifestFile)).id, result.id);
 });

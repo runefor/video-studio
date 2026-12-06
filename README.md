@@ -128,6 +128,10 @@ const inputs = loadProject(findProject("video-01"));
 renderFFmpeg({...inputs, output: "out/video-01/review.mp4", scale: 0.5});
 ```
 
+## 로컬 검증
+
+`npm run ci:local`은 잠금 파일로 다시 설치하고 타입 검사, ESLint, 테스트 및 FFmpeg 합성 영상 내보내기를 검증합니다. 브라우저 엔진은 설치된 Chrome/Chromium으로 선택 검증할 수 있습니다. [로컬 검증과 엔진 호환성](docs/local-verification.md)
+
 ## 기존 프로젝트와 추가 제작 도구
 
 | 작업 | 진입점 |
