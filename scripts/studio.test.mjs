@@ -16,22 +16,28 @@ async function workspace(t) {
   return {cwd, run: (...args) => execute(process.execPath, [studio, ...args], {cwd})};
 }
 
-test("a draft stores only copy keys in its editable scene plan and appears in list", async t => {
+test("a draft keeps raw captions in the copy table and requires its keys to render", async t => {
   const {cwd, run} = await workspace(t);
   const caption = String.raw`새 메뉴 | A\B`;
-  await run("make", `2초 세로 릴스 문구: ${caption}\n둘째 장면`, "--draft");
+  const privateText = /새 메뉴|둘째 장면/;
+  const make = await run("make", `2초 세로 릴스 문구: ${caption}\n둘째 장면`, "--draft");
   const plan = JSON.parse(await readFile(join(cwd, "private/video-01/video.json"), "utf8"));
   assert.equal(plan.engine, "ffmpeg");
   assert.equal(plan.format, "portrait");
   assert.deepEqual(plan.scenes, [{title: "scene-1", frames: 30}, {title: "scene-2", frames: 30}]);
-  assert.doesNotMatch(JSON.stringify(plan), /새 메뉴|둘째 장면/);
+  assert.doesNotMatch(JSON.stringify(plan), privateText);
   const copyFile = join(cwd, "public/video-01/copy.md");
   const copy = parseCopyTable(await readFile(copyFile, "utf8"));
   assert.equal(copy["scene-1"], caption);
   copy["scene-2"] = String.raw`다음 | C:\studio\folder`;
   await writeFile(copyFile, formatCopyTable(copy));
   assert.deepEqual(parseCopyTable(await readFile(copyFile, "utf8")), copy);
-  assert.match((await run("list")).stdout, /^prompt\s+video-01$/m);
+  const list = await run("list");
+  assert.match(list.stdout, /^prompt\s+video-01$/m);
+  assert.doesNotMatch(make.stdout + make.stderr + list.stdout + list.stderr, privateText);
+  delete copy["scene-1"];
+  await writeFile(copyFile, formatCopyTable(copy));
+  await assert.rejects(run("render", "video-01"), /Missing copy\.md key scene-1/);
 });
 
 test("existing files are preserved and concurrent auto IDs have separate plans and copy", async t => {
@@ -73,4 +79,16 @@ test("a one-second no-media brief renders the requested number of frames", {skip
     join(cwd, "out/video-01/ffmpeg.mp4")]);
   assert.deepEqual(JSON.parse(stdout).streams[0],
     {codec_name: "h264", width: 1080, height: 1080, nb_frames: "25", avg_frame_rate: "25/1"});
+});
+
+test("preview defaults to FFmpeg for a saved prompt plan without an engine", {skip: !haveFFmpeg}, async t => {
+  const {cwd, run} = await workspace(t);
+  await run("make", "1초 정사각형 문구: 예시", "--draft");
+  const planFile = join(cwd, "private/video-01/video.json");
+  const plan = JSON.parse(await readFile(planFile, "utf8"));
+  delete plan.engine;
+  await writeFile(planFile, JSON.stringify(plan));
+
+  await run("preview", "video-01");
+  assert.deepEqual(await readdir(join(cwd, "out/video-01")), ["ffmpeg-preview.mp4"]);
 });
