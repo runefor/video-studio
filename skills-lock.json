@@ -33,14 +33,6 @@
       "computedHash": "792b13481ada03ec83a2be66f6c616ce46ad3fb82cead048019e98350efc8eb0",
       "installMode": "copy"
     },
-    "remotion-to-hyperframes": {
-      "source": "heygen-com/hyperframes",
-      "commit": "05b34df828e49a622e492cdf2d5c4e745ae205f7",
-      "sourceType": "github",
-      "skillPath": "skills/remotion-to-hyperframes/SKILL.md",
-      "computedHash": "9fe6e78f8a3730a6365cf27127e393b75de28b70f1958595fe423f2b5fd2866e",
-      "installMode": "copy"
-    },
     "reverse-any-video": {
       "source": "heygen-com/hyperframes",
       "commit": "05b34df828e49a622e492cdf2d5c4e745ae205f7",

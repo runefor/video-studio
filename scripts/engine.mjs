@@ -22,15 +22,15 @@ function hyperframesEnv() {
   return env;
 }
 
-export function runEngine(engine, args) {
-  const pkg = require.resolve(engine === "remotion" ? "@remotion/cli/package.json" : "hyperframes/package.json");
-  const bin = JSON.parse(readFileSync(pkg, "utf8")).bin[engine];
+export function runHyperframes(args) {
+  const pkg = require.resolve("hyperframes/package.json");
+  const bin = JSON.parse(readFileSync(pkg, "utf8")).bin.hyperframes;
   const result = spawnSync(process.execPath, [resolve(dirname(pkg), bin), ...args], {
     stdio: "inherit",
-    env: engine === "hyperframes" ? hyperframesEnv() : process.env,
+    env: hyperframesEnv(),
   });
   if (result.error) throw result.error;
   if (result.status !== 0) {
-    throw Object.assign(new Error(`${engine} exited with ${result.signal ?? result.status}`), {exitCode: result.status ?? 1});
+    throw Object.assign(new Error(`hyperframes exited with ${result.signal ?? result.status}`), {exitCode: result.status ?? 1});
   }
 }

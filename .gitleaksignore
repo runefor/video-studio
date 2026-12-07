@@ -1,0 +1,6 @@
+# Historical HyperFrames PostHog project token used for client-side ingestion.
+# https://posthog.com/docs/privacy#is-it-ok-for-my-api-key-to-be-exposed-and-public
+d86c872e6029432df50abecef9066520da9f68a2:.agents/skills/media-use/scripts/lib/telemetry.mjs:generic-api-key:13
+
+# Historical HyperFrames OAuth client ID (RFC 6749, section 2.2).
+d86c872e6029432df50abecef9066520da9f68a2:.agents/skills/media-use/audio/scripts/lib/heygen.mjs:generic-api-key:300

@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { copyFileSync, mkdtempSync, rmSync, statSync, symlinkSync } from "node:fs";
+import { mkdtempSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -7,7 +7,6 @@ import { parseArgs } from "node:util";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const browserVariables = {
-  remotion: "REMOTION_BROWSER_EXECUTABLE",
   hyperframes: "HYPERFRAMES_BROWSER_PATH",
 };
 
@@ -68,13 +67,13 @@ function main() {
     help: {type: "boolean"},
   }});
   if (values.help) {
-    console.log("npm run ci:local -- [--engine remotion] [--engine hyperframes]");
+    console.log("npm run ci:local -- [--engine hyperframes]");
     return;
   }
   const browserEngines = [...new Set(values.engine ?? [])];
   const env = {...process.env, HYPERFRAMES_NO_TELEMETRY: "1"};
   for (const engine of browserEngines) {
-    if (!Object.hasOwn(browserVariables, engine)) throw new Error("Use --engine remotion or hyperframes. FFmpeg always runs.");
+    if (!Object.hasOwn(browserVariables, engine)) throw new Error("Use --engine hyperframes. FFmpeg always runs.");
     const variable = browserVariables[engine];
     const browser = env[variable];
     if (!browser || !isAbsolute(browser) || !statSync(browser, {throwIfNoEntry: false})?.isFile()) {
@@ -93,16 +92,6 @@ function main() {
   const cwd = mkdtempSync(join(tmpdir(), "video-studio-ci-"));
   const studio = join(root, "scripts", "studio.mjs");
   try {
-    // Remotion bundles public/ from the working directory. Use only the fixture's assets.
-    if (browserEngines.includes("remotion")) {
-      const kind = process.platform === "win32" ? "junction" : "dir";
-      for (const directory of ["src", "node_modules"]) {
-        symlinkSync(join(root, directory), join(cwd, directory), kind);
-      }
-      for (const file of ["remotion.config.ts", "tsconfig.json"]) {
-        copyFileSync(join(root, file), join(cwd, file));
-      }
-    }
     run(process.execPath, [studio, "make", "문구: 검증용 장면", "--slug", slug,
       "--seconds", "1", "--fps", "30", "--format", "square", "--draft"], {cwd, env});
     run(process.execPath, [studio, "render", slug], {cwd, env});

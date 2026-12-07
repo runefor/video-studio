@@ -45,3 +45,13 @@ private/
 # Local source assets for a project (includes SVG, AVIF, opaque media filenames and copy.md).
 public/*/
 .bkit/
+
+# Machine-local configuration and private keys.
+.env
+.env.*
+.npmrc
+.netrc
+*.key
+*.pem
+*.p12
+*.pfx

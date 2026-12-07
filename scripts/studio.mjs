@@ -4,10 +4,10 @@ import { parseArgs } from "node:util";
 import { recommendTechniques } from "../src/prompt/techniques.mjs";
 import { planBrief } from "./brief.mjs";
 import { engineName, runProject } from "./render-project.mjs";
-import { runEngine } from "./engine.mjs";
+import { runHyperframes } from "./engine.mjs";
 import { createProject, findProject, isTaken, listProjects, loadProject, readJSON, setSceneTechnique } from "./projects.mjs";
 
-const usage = `npm run studio -- make "프롬프트" [--engine ffmpeg|hyperframes|remotion] [--draft]
+const usage = `npm run studio -- make "프롬프트" [--engine ffmpeg|hyperframes] [--draft]
                   make --file <brief.txt|-> [--slug video-01] [--format portrait|landscape|square]
                        [--seconds 12] [--fps 25|30] [--style cinema|editorial|bold] [--technique <ID>]
                        [--media <자료 폴더>] [--template product|event|highlights] [--choices]
@@ -16,8 +16,8 @@ const usage = `npm run studio -- make "프롬프트" [--engine ffmpeg|hyperframe
                   undo <slug> | review <slug> [--file <MP4>]
                   guide "[요청]" [--project <slug>] [--search <공개 검색어>] [--pin <URL>] [--board <ID>] [--offline] [--no-clips] [--json]
                   apply <slug> <장면 번호> <locked|push-in|pull-back|pan-right|default>
-                  list | preview <slug> [--engine <engine>] | render <slug> [variant] [engine options]
-                  new hyperframes <slug> [init options] | new remotion <slug>`;
+                  list | preview <slug> [--engine <engine>] | render <slug> [engine options]
+                  new hyperframes <slug> [init options]`;
 const string = {type: "string"};
 async function compare(project) {
   const {createChoices} = await import("./choices.mjs");
@@ -112,20 +112,16 @@ async function main([command, ...args]) {
     return;
   }
   if (command === "list") {
-    for (const {kind, slug, file} of listProjects()) {
-      const variants = kind === "remotion" ? Object.entries(readJSON(file).compositions).map(([key, id]) => `${key} -> ${id}`).join(", ") : "";
-      console.log(`${kind.padEnd(12)} ${slug}  ${variants}`.trimEnd());
+    for (const {kind, slug} of listProjects()) {
+      console.log(`${kind.padEnd(12)} ${slug}`);
     }
     return;
   }
   const [first, second, ...rest] = args;
-  if (command === "new" && second && ["hyperframes", "remotion"].includes(first)) {
+  if (command === "new" && second && first === "hyperframes") {
     if (isTaken(second)) throw new Error(`Project or local files already exist: ${second}`);
-    if (first === "remotion") {
-      return console.log(`For an editable prompt project: npm run studio -- make "..." --slug ${second} --engine remotion --draft\nFor custom React scenes: register src/projects/${second}/project.json and its compositions in src/Root.tsx.`);
-    }
     const dir = join("hyperframes", second);
-    runEngine(first, ["init", dir, "--non-interactive", "--skip-skills", ...rest]);
+    runHyperframes(["init", dir, "--non-interactive", "--skip-skills", ...rest]);
     const pkg = join(dir, "package.json");
     if (existsSync(pkg)) {
       const data = readJSON(pkg);
@@ -141,6 +137,6 @@ async function main([command, ...args]) {
 }
 main(process.argv.slice(2)).catch(error => {
   const missingPackage = error.code === "MODULE_NOT_FOUND" || (error.code === "ENOENT" && error.path?.includes("node_modules"));
-  console.error(missingPackage ? `Run npm ci to install the local browser engines and fonts.\n${error.message}` : error.message);
+  console.error(missingPackage ? `Run npm ci to install HyperFrames and the local fonts.\n${error.message}` : error.message);
   process.exitCode = error.exitCode ?? 2;
 });
