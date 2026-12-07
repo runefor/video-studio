@@ -1,0 +1,29 @@
+# Video Studio 한국어 사용 가이드
+
+## 첫 영상 만들기
+
+Node.js 22 이상, `ffmpeg`, `ffprobe`를 설치합니다. FFmpeg 빌드에는 `drawtext`, `perspective`, `libx264`, AAC가 필요합니다. 한글 글꼴을 설치하거나 `VIDEO_STUDIO_FONT`에 로컬 글꼴 파일의 절대 경로를 지정합니다.
+
+```sh
+npm ci
+node scripts/studio.mjs make "문구: 검증용 장면" --slug starter-01 --seconds 1 --fps 30 --format square --draft
+node scripts/studio.mjs preview starter-01
+node scripts/studio.mjs render starter-01
+```
+
+미리보기는 `out/starter-01/ffmpeg-preview.mp4`, 정식 출력은 `out/starter-01/ffmpeg.mp4`입니다. 1초짜리 예제는 원본 미디어, 계정, API 키 없이 작동하며 렌더 중 인터넷 연결도 필요 없습니다. 호환 글꼴이 로컬에 있다면 기본 FFmpeg 명령에 한해 `npm ci`를 건너뛸 수 있습니다. 다시 만들 때는 새 프로젝트 이름을 지정합니다.
+
+## 사진·영상으로 A/B 비교하기
+
+```sh
+node scripts/studio.mjs make "15초 세로 제품 소개" --slug video-02 --media "./사진"
+node scripts/studio.mjs choose video-02 B --id "<시안 ID>"
+```
+
+두 시안의 앞부분을 최대 4초까지 비교할 수 있습니다. 시안 ID는 비교 페이지에서 확인합니다. 장면표, 문구, 소재를 바꿨다면 `compare video-02`로 새 시안을 만드세요. 두 번째 컷을 1초 늘리려면 `edit video-02 2 --add-seconds 1`, 직전 편집을 되돌리려면 `undo video-02`, 변경 사항을 내보내려면 `render video-02`를 사용합니다. 각 명령은 `node scripts/studio.mjs` 뒤에 붙입니다.
+
+장면표는 `private/<slug>/video.json`, 화면 문구는 `public/<slug>/copy.md`에서 편집합니다. 장면표, 문구, 미디어, 참고 자료와 렌더 결과는 로컬에 보관하세요. `guide "<요청>" --offline`은 외부 조회 없이 연출 가이드를 만듭니다. 온라인 `guide`는 외부 서비스를 조회하므로 `--search`에는 공개 가능한 검색어만 넣으세요. [개인정보와 네트워크 사용](privacy.md)
+
+HyperFrames(HTML·GSAP)는 `npm ci`와 로컬 Chrome/Chromium 준비가 필요합니다. 프롬프트 프로젝트는 `render <slug> --engine hyperframes`로 내보냅니다. 예전에 Remotion 엔진을 선택한 프롬프트 프로젝트는 기본 FFmpeg로 실행되며 저장된 장면표는 유지됩니다. [실행 환경과 검증](local-verification.md)
+
+효과음에는 `npm run sfx`를 사용합니다. Shotcut으로 넘길 때는 오디오 트랙을 포함해 25fps로 출력하고, `VIDEO_EDITING_HOME`을 설정한 뒤 `npm run vedit`로 검증합니다. 프로젝트 전체를 재배포할 수 있는 라이선스는 아직 정해지지 않았습니다. [라이선스와 출처](../NOTICE.md)

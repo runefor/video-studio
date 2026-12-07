@@ -6,7 +6,6 @@ import { editScene } from "./history.mjs";
 import { formatCopyTable, parseCopyTable } from "../src/shared/copy-table.mjs";
 
 const locations = {
-  remotion: ["src/projects", "project.json"],
   hyperframes: ["hyperframes", "hyperframes.json"],
   prompt: ["private", "video.json"],
 };
@@ -47,7 +46,7 @@ export function findProject(slug) {
 
 export function isTaken(slug) {
   checkProjectName(slug);
-  return ["private", "public", "hyperframes", "src/projects", "out"].some(root => existsSync(join(root, slug)));
+  return ["private", "public", "hyperframes", "out"].some(root => existsSync(join(root, slug)));
 }
 
 export const readJSON = (file) => JSON.parse(readFileSync(file, "utf8"));
