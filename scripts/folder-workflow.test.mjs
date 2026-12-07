@@ -36,8 +36,13 @@ test("folder brief produces two choices, selected full movie, revision and mobil
   assert.ok(Array.isArray(report.issues));
   const {stdout} = await execute("ffprobe", ["-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height,nb_frames", "-of", "json", movie], {cwd});
   assert.deepEqual(JSON.parse(stdout).streams[0], {width: 1080, height: 1920, nb_frames: "25"});
+  const rendered = await readFile(join(cwd, movie));
   await run("edit", slug, "1", "--add-seconds", "1", "--no-compare");
-  assert.equal((await read(planFile)).scenes[0].frames, chosen.scenes[0].frames + 25);
+  const edited = await read(planFile);
+  assert.equal(edited.scenes[0].frames, chosen.scenes[0].frames + 25);
+  await assert.rejects(run("choose", slug, "A", "--id", id), /바뀌었/);
+  assert.deepEqual(await read(planFile), edited);
+  assert.deepEqual(await readFile(join(cwd, movie)), rendered);
   await run("undo", slug);
   assert.deepEqual(await read(planFile), chosen);
 });
