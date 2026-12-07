@@ -1,6 +1,6 @@
 # Motion runtime
 
-Plain `<script>` (no build step), needs only `vendor/gsap.min.js` (GSAP 3.12.5). One global, `Motion`.
+Plain `<script>` with one global, `Motion`. Run `npm ci` from the Studio root to prepare the pinned GSAP 3.12.5 file at `vendor/gsap.min.js`. The prepared file stays local.
 Frames are the unit (30 fps default). Every frame is a pure function of `t`: jumping to any frame equals playing to it.
 
 ```html

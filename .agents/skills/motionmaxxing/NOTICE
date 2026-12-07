@@ -8,13 +8,13 @@ scripts/, templates/, examples/, taste/, library/, docs/, runtime/motion.js,
 runtime/hero3d/hero3d.js, runtime/native-ui/ and the original images and films
 in docs/media/ and studies/.
 
-The third-party components below are bundled in this repository. They are NOT
-covered by the Apache License 2.0. Each one stays under its own license, and
+The third-party components below are tracked or installed for local use. They
+are NOT covered by the Apache License 2.0. Each one stays under its own license, and
 anyone who copies, redistributes or builds on this repository must comply with
 those licenses as well.
 
 --------------------------------------------------------------------------------
-GSAP 3.12.5   (runtime/vendor/gsap.min.js)
+GSAP 3.12.5   (installed from npm and copied locally to runtime/vendor/gsap.min.js)
   Copyright 2024 GreenSock. All rights reserved.
   License: GreenSock Standard "No Charge" License, https://gsap.com/standard-license
   (or, for Club GSAP members, the agreement issued with that membership).

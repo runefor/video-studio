@@ -27,4 +27,4 @@ The editable plan is `private/starter-01/video.json` and the caption table is `p
 
 ## Licensing
 
-Video Studio has no owner-approved project-wide redistribution license. Each third-party component retains its own terms. Some bundled media and tooling still require a distribution review. See [NOTICE.md](NOTICE.md) for the inventory and publication blockers.
+Studio's original code and documentation are available under the [MIT License](LICENSE). Third-party code, skills, dependencies, and assets retain their own terms. [Third-party notices](NOTICE.md)

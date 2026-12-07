@@ -1,13 +1,14 @@
 // sfx.mjs — sound effects for the media audio engine. Each cue is searched on
 // Openverse (CC0 / CC BY only, see openverse.mjs). A cue Openverse cannot answer,
 // and every cue after Openverse is unreachable or rate limited, resolves against
-// the bundled 21-file library (assets/sfx/manifest.json) instead.
+// the bundled CC0 library indexed by assets/sfx/manifest.json instead.
 //
 // A cue that matches nothing is skipped (recorded as an anomaly); SFX never
 // blocks a render. Every cue sits at volume ~0.35, under voice + BGM.
+// Video Studio maps the built-in cue names to its shared CC0 audio library.
 
 import { copyFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { basename, dirname, extname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { downloadTo } from "./heygen.mjs";
 import { OpenverseUnavailableError, searchOpenverseSfx, writeSfxCredit } from "./openverse.mjs";
@@ -21,6 +22,7 @@ export const BUNDLED_SFX_DIR = join(
   "assets",
   "sfx",
 );
+const sharedSfxDir = fileURLToPath(new URL("../../../../sound-effects/sfx/", import.meta.url));
 const SFX_VOLUME = 0.35;
 const slug = (s) =>
   s
@@ -42,13 +44,20 @@ function loadBundledLibrary(sfxLibDir) {
     return { error: `bundled SFX manifest parse failed (${e.message})` };
   }
   const byKey = new Map();
+  const shared = sfxLibDir === BUNDLED_SFX_DIR;
   for (const [key, entry] of Object.entries(manifest)) {
     if (!entry?.file || !isFinite(entry.duration)) continue;
-    const rec = { key, file: entry.file, duration: entry.duration };
+    const filename = shared ? `${key}${extname(entry.file)}` : entry.file;
+    const rec = {
+      key, filename, duration: entry.duration,
+      path: join(shared ? sharedSfxDir : sfxLibDir, entry.file),
+    };
     byKey.set(key, rec);
     byKey.set(entry.file, rec);
+    byKey.set(filename, rec);
     byKey.set(slug(key), rec);
-    byKey.set(slug(entry.file.replace(/\.\w+$/, "")), rec);
+    byKey.set(slug(basename(entry.file, extname(entry.file))), rec);
+    if (shared) byKey.set(`${key}.mp3`, rec);
   }
   return { byKey };
 }
@@ -123,35 +132,34 @@ export async function resolveSfx({ cues, hyperframesDir, sfxLibDir = BUNDLED_SFX
       return null;
     }
     mkdirSync(destDir, { recursive: true });
-    const src = join(sfxLibDir, hit.file);
+    const src = hit.path;
     const bytes = existsSync(src) ? readFileSync(src) : null;
     const isLibraryCopy = (rel) =>
       bytes &&
       existsSync(join(hyperframesDir, rel)) &&
       readFileSync(join(hyperframesDir, rel)).equals(bytes);
     const destRel =
-      fileFor.get(hit.file) ??
-      agentWritePath(hyperframesDir, `assets/sfx/${hit.file}`, {
+      fileFor.get(hit.filename) ??
+      agentWritePath(hyperframesDir, `assets/sfx/${hit.filename}`, {
         anomalies,
         taken: taken(),
         // An unrecorded copy of the library file is one an engine run made before the manifest had it.
         reusable: (rel) => !latestRecordFor(hyperframesDir, rel) && isLibraryCopy(rel),
       });
     const dest = join(hyperframesDir, destRel);
-    // Some installs of the skill ship manifest.json without the mp3s. An entry
+    // Some installs of the skill ship manifest.json without the audio. An entry
     // pointing at a file we never copied would silently drop downstream, so
     // skip the cue with a loud anomaly instead.
     if (bytes) {
       if (!isLibraryCopy(destRel)) copyFileSync(src, dest);
     } else if (!existsSync(dest)) {
       anomalies.push(
-        `sfx "${name}" (id ${id}): bundled file ${hit.file} missing from the offline ` +
-          `library (${sfxLibDir}) — skipped. Ask the person to reinstall the media-use ` +
-          `skill to restore assets/sfx/*.mp3.`,
+        `sfx "${name}" (id ${id}): bundled file ${hit.filename} missing from the offline ` +
+          `library — skipped. Restore the bundled audio files for this checkout.`,
       );
       return null;
     } // else the engine's earlier copy at dest stands in for the file this install lacks
-    fileFor.set(hit.file, destRel);
+    fileFor.set(hit.filename, destRel);
     return {
       id,
       name,

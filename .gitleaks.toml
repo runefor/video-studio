@@ -1,0 +1,18 @@
+[extend]
+useDefault = true
+
+# PostHog public project ingestion key from pinned upstream.
+[[allowlists]]
+targetRules = ["generic-api-key"]
+condition = "AND"
+regexTarget = "secret"
+paths = ['^\.agents/skills/media-use/scripts/lib/telemetry\.mjs$']
+regexes = ['^phc_zjjbX0PnWxERXrMHhkEJWj9A9BhGVLRReICgsfTMmpx$']
+
+# HyperFrames public OAuth client ID from pinned upstream.
+[[allowlists]]
+targetRules = ["generic-api-key"]
+condition = "AND"
+regexTarget = "secret"
+paths = ['^\.agents/skills/media-use/audio/scripts/lib/heygen\.mjs$']
+regexes = ['^Zg3LF4FCLoeJoGs2YqMtZ17g$']

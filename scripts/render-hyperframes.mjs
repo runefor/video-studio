@@ -113,7 +113,7 @@ async function snapshot(plan, copy, assetsDir) {
     const fontDir = new URL(`../node_modules/@fontsource/${font}/`, import.meta.url);
     const files = [
       ...media.values(),
-      {source: new URL("../.agents/skills/motionmaxxing/runtime/vendor/gsap.min.js", import.meta.url), name: "gsap.min.js"},
+      {source: new URL("../node_modules/gsap/dist/gsap.min.js", import.meta.url), name: "gsap.min.js"},
       {source: new URL("LICENSE", fontDir), name: "FONT-LICENSE.txt"},
       ...["latin", "korean"].map(subset => ({source: new URL(`files/${font}-${subset}-400-normal.woff2`, fontDir), name: subset + ".woff2"})),
     ];

@@ -10,4 +10,12 @@
 
 Keep plans, briefs, copy tables, source footage, reference files, rendered output and credentials in local ignored paths or outside the checkout. Review filenames, author metadata, source, attachments and command output before sharing. Use synthetic data in issues, commits and CI.
 
-CI checks the tracked snapshot for known artifact paths and secret-file patterns, and Gitleaks scans the checked-out commit's reachable history for recognized secrets with redaction on. Existing bundled skill media is matched by exact path and Git blob against the reviewed revision in [NOTICE.md](../NOTICE.md). An exception permits the existing bytes in this private repository. CI does not review the rights to those bytes or infer whether arbitrary prose or renamed files contain private material.
+CI checks the tracked snapshot for known artifact paths and secret-file patterns, and Gitleaks scans the checked-out commit's reachable history for recognized secrets with redaction on. Bundled skill media is matched by exact path and Git blob against the [reviewed media list](../scripts/reviewed-skill-media.json). The [notices](../NOTICE.md) document each component's terms. Review prose, renamed files and release artifacts separately before sharing.
+
+Gitleaks exceptions for the HyperFrames [public PostHog ingestion key](https://posthog.com/docs/privacy#is-it-ok-for-my-api-key-to-be-exposed-and-public) and [OAuth client ID](https://www.rfc-editor.org/rfc/rfc6749#section-2.2) match only the upstream values at their respective source paths.
+
+## Preparing a public source snapshot
+
+Use the verified source tree as the starting point for an independent repository with a fresh root commit and a GitHub noreply identity. That snapshot carries the approved license and reviewed files without copying the private repository's commit history or GitHub discussions.
+
+Changing the visibility of the existing repository requires a separate review of all reachable branches and tags, commit metadata, PR and issue content, and release attachments. Old PR refs and cached copies can outlive a branch rewrite. [GitHub guidance on removing sensitive data](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/removing-sensitive-data-from-a-repository)

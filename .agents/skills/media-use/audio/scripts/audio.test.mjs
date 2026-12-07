@@ -40,17 +40,26 @@ const sfxLibDir = join(HERE, "..", "assets", "sfx"); // same offset the engine u
 
 test("bundled SFX library resolves from the relocated path", async () => {
   assert.ok(existsSync(join(sfxLibDir, "manifest.json")), "moved manifest is present");
+  const manifest = JSON.parse(readFileSync(join(sfxLibDir, "manifest.json"), "utf8"));
+  const names = Object.keys(manifest);
   const dir = mkdtempSync(join(tmpdir(), "mu-audio-"));
   try {
     const { sfx, anomalies } = await resolveSfx({
-      cues: [{ id: "1", name: "whoosh" }],
+      cues: names.map(name => ({id: name, name})),
       hyperframesDir: dir,
       sfxLibDir,
     });
-    assert.equal(sfx.length, 1, `expected 1 resolved cue, got anomalies: ${anomalies.join("; ")}`);
-    assert.equal(sfx[0].source, "local");
-    assert.match(sfx[0].file, /assets\/sfx\//);
-    assert.ok(existsSync(join(dir, sfx[0].file)), "matched SFX copied into the project");
+    assert.equal(sfx.length, names.length, `Unresolved cues: ${anomalies.join("; ")}`);
+    for (const sound of sfx) {
+      const entry = manifest[sound.name];
+      assert.equal(sound.source, "local");
+      assert.equal(sound.file, `assets/sfx/${sound.name}.ogg`);
+      assert.equal(sound.duration_s, entry.duration);
+      assert.deepEqual(
+        readFileSync(join(dir, sound.file)),
+        readFileSync(new URL(`../../../sound-effects/sfx/${entry.file}`, import.meta.url)),
+      );
+    }
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -74,7 +83,7 @@ test("an unknown cue is reported, not fatal", async () => {
 test("a person's own file under a bundled name survives, and the cue gets the next free name", async () => {
   const dir = mkdtempSync(join(tmpdir(), "mu-audio-"));
   try {
-    const own = join(dir, "assets", "sfx", "whoosh.mp3");
+    const own = join(dir, "assets", "sfx", "whoosh.ogg");
     mkdirSync(dirname(own), { recursive: true });
     writeFileSync(own, "the person's own whoosh");
     const resolve = () =>
@@ -86,18 +95,19 @@ test("a person's own file under a bundled name survives, and the cue gets the ne
 
     const first = await resolve();
     const second = await resolve();
+    const {whoosh} = JSON.parse(readFileSync(join(sfxLibDir, "manifest.json"), "utf8"));
 
     assert.equal(readFileSync(own, "utf8"), "the person's own whoosh");
     assert.deepEqual(
       [first, second].map(({ sfx }) => [sfx[0].file, sfx[0].source]),
       [
-        ["assets/sfx/whoosh-2.mp3", "local"],
-        ["assets/sfx/whoosh-2.mp3", "local"],
+        ["assets/sfx/whoosh-2.ogg", "local"],
+        ["assets/sfx/whoosh-2.ogg", "local"],
       ],
     );
     assert.deepEqual(
-      readFileSync(join(dir, "assets/sfx/whoosh-2.mp3")),
-      readFileSync(join(sfxLibDir, "whoosh.mp3")),
+      readFileSync(join(dir, "assets/sfx/whoosh-2.ogg")),
+      readFileSync(new URL(`../../../sound-effects/sfx/${whoosh.file}`, import.meta.url)),
     );
   } finally {
     rmSync(dir, { recursive: true, force: true });

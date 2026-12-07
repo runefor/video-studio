@@ -323,15 +323,16 @@ test("findSoundEffect: a host gets the saved file, licence, credit and duration 
 
 test("findSoundEffect: offline, the skill's own bundled library answers", async () => {
   await withDirs(async ({ projDir }) => {
-    const { sound, anomalies } = await findSoundEffect("whoosh", { hyperframesDir: projDir });
+    const { sound, anomalies } = await findSoundEffect("whoosh.mp3", { hyperframesDir: projDir });
+    const {whoosh} = JSON.parse(readFileSync(join(BUNDLED_SFX_DIR, "manifest.json"), "utf8"));
     assert.deepEqual(sound, {
-      file: "assets/sfx/whoosh.mp3",
+      file: "assets/sfx/whoosh.ogg",
       source: "local",
-      duration_s: sound.duration_s,
+      duration_s: whoosh.duration,
     });
     assert.deepEqual(
       readFileSync(join(projDir, sound.file)),
-      readFileSync(join(BUNDLED_SFX_DIR, "whoosh.mp3")),
+      readFileSync(new URL(`../../../../sound-effects/sfx/${whoosh.file}`, import.meta.url)),
     );
     assert.deepEqual(anomalies, [UNREACHABLE]);
     assert.equal(

@@ -3,7 +3,7 @@
 Named sound effects, produced by the shared audio engine (`scripts/audio.mjs` → `scripts/lib/sfx.mjs`). No account or key is needed:
 
 - **Openverse first, per cue.** Each cue is searched on [Openverse](https://openverse.org)'s free audio API (most sound effects come from Freesound). Search-and-download, **not** generation.
-- **The bundled 21-file library is the fallback** (`assets/sfx/` + `manifest.json`): a cue Openverse has no usable match for, and every cue once Openverse is offline or rate limited, is matched against it and the file copied into the project.
+- **The bundled CC0 library is the fallback.** The cue names in `assets/sfx/manifest.json` point to audio in the Studio sound-effects skill. If Openverse has no usable match, is offline, or is rate limited, the engine copies a matching local file into the project.
 
 There is no `npx hyperframes sfx` command. SFX is never generated — it is retrieved from Openverse (online) or taken from the bundled library (offline). `npx hyperframes media-use resolve --type sfx` follows the same order (`--local-only` skips Openverse).
 
@@ -37,7 +37,7 @@ One search per distinct effect name (20 results, `license=cc0,by`; each result's
 
 ## Bundled library (fallback)
 
-21 curated files in `assets/sfx/`, indexed by `manifest.json` — `{ file, duration, description }` per key (e.g. `whoosh`, `pop`, `click`, `chime`, `riser`, `impact-bass-1`, `glitch-1`, `typing`, …). A cue name resolves by **manifest key, file basename, or slug**, so `whoosh`, `whoosh.mp3`, or `"ui click"` (→ slug) all match. Matched files are copied into the project's `assets/sfx/`; `duration_s` comes from the manifest, so timing is known **offline** — e.g. `riser` is 10.03s, so trigger it at `climax − 10.03s`. The manifest's `description` field carries placement hints per effect; read `assets/sfx/manifest.json` for the full set and usage.
+The manifest maps 19 cue names, such as `whoosh`, `riser`, and `typing`, to source paths and durations. A cue can use its key, normalized name, or former MP3 name. The engine writes the selected OGG to the project's `assets/sfx/` and reports its duration in `duration_s`. Use the reported value when timing effects. [Source credits](../assets/sfx/CREDITS.md)
 
 ## Rules
 
