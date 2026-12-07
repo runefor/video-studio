@@ -4,7 +4,7 @@ import { constants, copyFile, mkdir, mkdtemp, rename, rm, stat, writeFile } from
 import { dirname, extname, join, resolve } from "node:path";
 import { cameraPose } from "../src/prompt/camera.mjs";
 import { validateCopy, validatePlan } from "../src/prompt/plan.mjs";
-import { runEngine } from "./engine.mjs";
+import { runHyperframes } from "./engine.mjs";
 
 const colors = {
   cinema: ["#10171c", "#fff4dd", "#a98159"],
@@ -141,7 +141,7 @@ async function snapshot(plan, copy, assetsDir) {
 export async function renderHyperframes({plan, copy, assetsDir, output, preview = false, engineArgs = []}) {
   const dir = await snapshot(plan, copy, assetsDir);
   console.log(`HyperFrames project: ${dir}`);
-  if (preview) return runEngine("hyperframes", ["preview", dir, ...engineArgs]);
+  if (preview) return runHyperframes(["preview", dir, ...engineArgs]);
   await mkdir(dirname(resolve(output)), {recursive: true});
-  return runEngine("hyperframes", ["render", dir, "--fps", String(plan.fps), "--output", resolve(output), ...engineArgs]);
+  return runHyperframes(["render", dir, "--fps", String(plan.fps), "--output", resolve(output), ...engineArgs]);
 }

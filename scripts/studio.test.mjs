@@ -67,6 +67,7 @@ test("invalid prompts and options produce no project", async t => {
     await assert.rejects(run("make", ...args, "--draft"));
   }
   assert.equal((await run("list")).stdout.trim(), "");
+  await assert.rejects(run("make", "여름", "--engine", "remotion", "--draft"), /Choose ffmpeg or hyperframes/);
   for (const root of await readdir(cwd)) assert.deepEqual(await readdir(join(cwd, root)), []);
 });
 
@@ -81,7 +82,7 @@ test("a one-second no-media brief renders the requested number of frames", {skip
     {codec_name: "h264", width: 1080, height: 1080, nb_frames: "25", avg_frame_rate: "25/1"});
 });
 
-test("preview defaults to FFmpeg for a saved prompt plan without an engine", {skip: !haveFFmpeg}, async t => {
+test("older prompt plans still render without rewriting their saved engine", {skip: !haveFFmpeg}, async t => {
   const {cwd, run} = await workspace(t);
   await run("make", "1초 정사각형 문구: 예시", "--draft");
   const planFile = join(cwd, "private/video-01/video.json");
@@ -91,4 +92,11 @@ test("preview defaults to FFmpeg for a saved prompt plan without an engine", {sk
 
   await run("preview", "video-01");
   assert.deepEqual(await readdir(join(cwd, "out/video-01")), ["ffmpeg-preview.mp4"]);
+  plan.engine = "remotion";
+  const previousPlan = JSON.stringify(plan);
+  await writeFile(planFile, previousPlan);
+  await assert.rejects(run("preview", "video-01", "--engine", "remotion"), /Choose ffmpeg or hyperframes/);
+  await run("render", "video-01");
+  assert.deepEqual((await readdir(join(cwd, "out/video-01"))).sort(), ["ffmpeg-preview.mp4", "ffmpeg.mp4"]);
+  assert.equal(await readFile(planFile, "utf8"), previousPlan);
 });

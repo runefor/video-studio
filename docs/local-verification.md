@@ -6,37 +6,40 @@
 npm run ci:local
 ```
 
-Run it in an idle checkout because `npm ci` replaces that checkout's `node_modules`. Installation may use the npm registry. The synthetic project uses local inputs and requires no account or uploaded media. When dependencies are already installed, `npm run verify` is the quicker type, lint and test check.
+Run it in an idle checkout because `npm ci` replaces that checkout's `node_modules`. Installation may use the npm registry. The synthetic project uses local inputs and requires no account or uploaded media. When dependencies are already installed, `npm run verify` runs lint and tests.
 
-## Optional browser engines
+## Optional HyperFrames check
 
-Set the corresponding variable to the absolute path of a locally installed Chrome or Chromium executable. Pass one or both flags. The FFmpeg smoke test also runs.
+Set the variable to the absolute path of a locally installed Chrome or Chromium executable. The FFmpeg smoke test also runs.
 
 ```powershell
-$env:REMOTION_BROWSER_EXECUTABLE = 'C:/Program Files/Google/Chrome/Application/chrome.exe'
-$env:HYPERFRAMES_BROWSER_PATH = $env:REMOTION_BROWSER_EXECUTABLE
-npm run ci:local -- --engine remotion --engine hyperframes
+$env:HYPERFRAMES_BROWSER_PATH = 'C:/Program Files/Google/Chrome/Application/chrome.exe'
+npm run ci:local -- --engine hyperframes
 ```
 
 ```sh
-REMOTION_BROWSER_EXECUTABLE=/path/to/chrome HYPERFRAMES_BROWSER_PATH=/path/to/chrome \
-  npm run ci:local -- --engine remotion --engine hyperframes
+HYPERFRAMES_BROWSER_PATH=/path/to/chrome \
+  npm run ci:local -- --engine hyperframes
 ```
 
 | Engine | Local requirements |
 | --- | --- |
 | FFmpeg | Node.js 22 or newer, FFmpeg and ffprobe on PATH, `drawtext` and `perspective` filters, `libx264` and AAC encoders. Windows uses installed Korean fonts or an explicit `VIDEO_STUDIO_FONT` file. On macOS/Linux the renderer can use the npm fonts after installation or a compatible system font. The regular Studio FFmpeg path works without npm dependencies when the font is available. |
-| Remotion | Repository-pinned Remotion 4.0.547 and Chrome/Chromium. Set `REMOTION_BROWSER_EXECUTABLE` for local CI. |
 | HyperFrames | Repository-pinned HyperFrames 0.9.106, Chrome/Chromium and FFmpeg. Set `HYPERFRAMES_BROWSER_PATH` for local CI. |
 
 The same command is intended for Windows, macOS and Linux. The following runs completed on 2026-12-07 with 39 tests passed and 0 skipped.
 
-| Environment | Node.js | FFmpeg | Browser | Smoke exports |
-| --- | --- | --- | --- | --- |
-| Windows 11 x64, build 26200 | 26.12.1 | 8.1.1 (Gyan full build) | Chrome 158.0.8127.37 | FFmpeg, Remotion, HyperFrames |
-| Ubuntu 24.04 x64 in WSL | 24.15.0 | 6.1.1-3ubuntu5 | Unverified | FFmpeg |
+| Environment | Node.js | FFmpeg export | HyperFrames export |
+| --- | --- | --- | --- |
+| Windows 11 x64, build 26200 | 26.12.1 | Verified with FFmpeg 8.1.1 (Gyan full build) | Verified with Chrome 158.0.8127.37 |
+| Ubuntu 24.04 x64 in WSL | 24.15.0 | Verified with FFmpeg 6.1.1-3ubuntu5 | Pending |
+| macOS | Pending native verification | Pending | Pending |
 
-macOS still needs a native run. Record the OS, Node.js, FFmpeg and browser versions along with the engines exercised when verifying another environment.
+These results describe tested configurations. Record the OS, Node.js, FFmpeg and browser versions along with the engines exercised when verifying another environment.
+
+## Repository checks
+
+The [onboarding workflow](../.github/workflows/onboarding.yml) runs artifact-path and redacted secret checks, then installs the locked dependencies and verifies a synthetic FFmpeg export on Ubuntu. See the [privacy boundary](privacy.md) for what these checks cover.
 
 ## Studio workflow contracts
 
