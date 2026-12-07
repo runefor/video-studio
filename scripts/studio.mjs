@@ -1,9 +1,11 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
-import { recommendTechniques } from "../src/prompt/techniques.mjs";
+import { discoverTechniques, recommendTechniques } from "../src/prompt/techniques.mjs";
+import { migratePlan, PlanError } from "../src/prompt/scene-schema.mjs";
 import { planBrief } from "./brief.mjs";
-import { engineName, runProject } from "./render-project.mjs";
+import { runProject } from "./render-project.mjs";
+import { engineName, preflightRender, projectEngine } from "./render-preflight.mjs";
 import { runHyperframes } from "./engine.mjs";
 import { createProject, findProject, isTaken, listProjects, loadProject, readJSON, setSceneTechnique } from "./projects.mjs";
 
@@ -16,6 +18,8 @@ const usage = `npm run studio -- make "프롬프트" [--engine ffmpeg|hyperframe
                   undo <slug> | review <slug> [--file <MP4>]
                   guide "[요청]" [--project <slug>] [--search <공개 검색어>] [--pin <URL>] [--board <ID>] [--offline] [--no-clips] [--json]
                   apply <slug> <장면 번호> <locked|push-in|pull-back|pan-right|default>
+                  techniques [--engine <engine>]
+                  preflight <slug> [--engine <engine>] [--json] | migrate <slug>
                   list | preview <slug> [--engine <engine>] | render <slug> [engine options]
                   new hyperframes <slug> [init options]`;
 const string = {type: "string"};
@@ -27,6 +31,32 @@ async function compare(project) {
 
 async function main([command, ...args]) {
   if (!command || command === "help" || command === "--help") return console.log(usage);
+  if (command === "techniques") {
+    const {values} = parseArgs({args, options: {engine: string}});
+    const engine = values.engine === undefined ? undefined : engineName(values.engine);
+    return console.log(JSON.stringify(discoverTechniques(engine), null, 2));
+  }
+  if (command === "preflight") {
+    const {values, positionals} = parseArgs({args, allowPositionals: true, options: {
+      engine: string, json: {type: "boolean"},
+    }});
+    if (positionals.length !== 1) throw new Error(usage);
+    const project = findProject(positionals[0]);
+    if (project.kind !== "prompt") throw new Error("프롬프트로 만든 프로젝트를 선택하세요.");
+    const {plan, metadata} = loadProject(project);
+    const result = preflightRender(plan, projectEngine(plan, values.engine), {metadata, inspectRuntime: true});
+    return console.log(values.json ? JSON.stringify(result, null, 2) : `${project.slug}: ${result.engine} (${result.backend}) · ${result.width}×${result.height} · ${result.profile.kind}`);
+  }
+  if (command === "migrate") {
+    if (args.length !== 1) throw new Error(usage);
+    const project = findProject(args[0]);
+    const {updatePlan} = await import("./history.mjs");
+    const plan = updatePlan(project, current => {
+      loadProject(project, current);
+      return migratePlan(current);
+    });
+    return console.log(`${project.slug} · schemaVersion ${plan.schemaVersion}`);
+  }
   if (["compare", "choose", "edit", "undo", "review"].includes(command)) {
     const options = {
       choose: {id: string, draft: {type: "boolean"}},
@@ -137,6 +167,13 @@ async function main([command, ...args]) {
 }
 main(process.argv.slice(2)).catch(error => {
   const missingPackage = error.code === "MODULE_NOT_FOUND" || (error.code === "ENOENT" && error.path?.includes("node_modules"));
-  console.error(missingPackage ? `Run npm ci to install HyperFrames and the local fonts.\n${error.message}` : error.message);
+  if (process.argv[2] === "preflight" && process.argv.includes("--json", 3)) {
+    console.error(JSON.stringify({
+      code: error instanceof PlanError ? error.code : "PREFLIGHT_FAILED", message: error.message, ...error.details,
+    }));
+  } else {
+    console.error(missingPackage ? `Run npm ci to install HyperFrames and the local fonts.\n${error.message}` :
+      error instanceof PlanError ? `${error.code}: ${error.message}` : error.message);
+  }
   process.exitCode = error.exitCode ?? 2;
 });

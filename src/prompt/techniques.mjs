@@ -58,6 +58,33 @@ export const techniques = [
   },
 ];
 
+// Editing advice stays in the guide. Only techniques with a render contract
+// belong here. Parameters and support are discoverable by both tools and users.
+const renderTechniques = [
+  ...techniques.filter(item => item.applicable).map(({id, name}) => ({
+    id, name, kind: "camera", engines: ["ffmpeg", "hyperframes"], parameters: {},
+  })),
+  {
+    id: "tint",
+    name: "Background color tint",
+    kind: "effect",
+    engines: ["ffmpeg"],
+    parameters: {
+      color: {type: "hex-rgb", required: true},
+      opacity: {type: "number", min: 0, max: 1, required: true},
+    },
+  },
+];
+
+export function discoverTechniques(engine) {
+  return structuredClone(renderTechniques.filter(item => !engine || item.engines.includes(engine)));
+}
+
+export function findTechnique(kind, id) {
+  const entry = renderTechniques.find(item => item.kind === kind && item.id === id);
+  return entry && structuredClone(entry);
+}
+
 const normalize = value => value.toLowerCase().normalize("NFKC").replace(/[-_\s]+/g, " ").trim();
 function matches(text, phrase) {
   const needle = normalize(phrase);

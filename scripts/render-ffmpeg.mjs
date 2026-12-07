@@ -4,81 +4,13 @@ import { dirname, join, resolve } from "node:path";
 
 import { cameraPose } from "../src/prompt/camera.mjs";
 import { validateCopy, validatePlan } from "../src/prompt/plan.mjs";
-const styles = {
-  cinema: { ink: "fff2df", accent: "e5d6bf", serif: true, anchor: 0.66 },
-  editorial: { ink: "29231c", accent: "534333", serif: true, anchor: 0.56 },
-  bold: { ink: "fffce8", accent: "e6eea9", serif: false, anchor: 0.66 },
-};
-const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+import { checkLocalAssets } from "./local-assets.mjs";
+import { preflightRender, verifyMp4Profile } from "./render-preflight.mjs";
+import { sceneTextLayout, textStyles } from "./render-ffmpeg-text.mjs";
+
+export { sceneTextLayout };
+
 const even = (n) => Math.max(2, 2 * Math.round(n / 2));
-
-// Allow enough width for proportional Latin type, CJK syllables and emoji.
-function emWidth(char) {
-  if (char === " ") return 0.36;
-  if (/^[ijl.,!:'|]$/.test(char)) return 0.42;
-  if (/^[a-z0-9-]$/.test(char) && !/[mw]/.test(char)) return 0.68;
-  return 1.05;
-}
-
-const lineWidth = (s) => Array.from(graphemes.segment(s), ({ segment }) => emWidth(segment)).reduce((a, b) => a + b, 0);
-
-function wrap(text, maxEm) {
-  return text.split(/\r?\n/).flatMap((paragraph) => {
-    const lines = [];
-    let line = "", used = 0;
-    for (const word of paragraph.trim().split(/\s+/)) {
-      if (line && used + emWidth(" ") + lineWidth(word) <= maxEm) {
-        line += " ";
-        used += emWidth(" ");
-      } else if (line) {
-        lines.push(line);
-        line = "";
-        used = 0;
-      }
-      for (const { segment } of graphemes.segment(word)) {
-        if (used + emWidth(segment) > maxEm && line) {
-          lines.push(line);
-          line = "";
-          used = 0;
-        }
-        line += segment;
-        used += emWidth(segment);
-      }
-    }
-    return [...lines, line];
-  });
-}
-
-export function sceneTextLayout(scene, copy, style, w, h) {
-  const title = scene.title && copy[scene.title], body = scene.body && copy[scene.body];
-  if (!title && !body) return [];
-  const { anchor } = styles[style];
-  const x = Math.round(w * 0.085);
-  const short = Math.min(w, h);
-  const gap = Math.round(short * 0.034);
-  let size = Math.round(Math.min(short * 0.098, w * 0.085));
-  while (size >= 1) {
-    const blocks = [[title, size, "title"], [body, Math.max(1, Math.round(size * 0.48)), "body"]]
-      .filter(([value]) => value)
-      .map(([value, px, role]) => {
-        const lines = wrap(value, w * 0.81 / px);
-        const leading = Math.round(px * 1.28);
-        return { role, lines, px, leading, height: px + (lines.length - 1) * leading,
-          width: Math.max(...lines.map(lineWidth)) * px, travel: Math.round(px * 0.2) };
-      });
-    const total = blocks.reduce((sum, block) => sum + block.height, (blocks.length - 1) * gap);
-    if (total <= h * 0.78) {
-      let top = Math.round(Math.min(h * 0.91 - total, h * anchor - total / 2));
-      return blocks.map((block) => {
-        const y = top;
-        top += block.height + gap;
-        return { ...block, x, y };
-      });
-    }
-    size = Math.min(size - 1, Math.max(1, Math.floor(size * 0.92)));
-  }
-  throw new Error("Scene text exceeds the available frame. Split the copy across scenes.");
-}
 
 function ffmpeg(cwd, args) {
   const run = spawnSync("ffmpeg", ["-nostdin", "-hide_banner", "-loglevel", "error", "-y", ...args], {
@@ -186,7 +118,7 @@ export function logoBox(w, h) {
 }
 
 function sceneVideo({ cwd, scene, plan, copy, assetsDir, w, h, index, fonts, showText, logo, frames }) {
-  const { ink, accent, serif } = styles[plan.style];
+  const { ink, accent, serif } = textStyles[plan.style];
   const visual = scene.image || scene.video;
   let input, filters;
   if (visual) {
@@ -206,6 +138,21 @@ function sceneVideo({ cwd, scene, plan, copy, assetsDir, w, h, index, fonts, sho
       : [`scale=${even(w * 1.10)}:${even(h * 1.10)}:flags=bicubic`, `crop=${w}:${h}:x='(iw-ow)*${drift}':y='(ih-oh)*(1-${drift})'`];
   }
   if (scene.technique && scene.technique !== "locked") filters.push(cameraWindow(scene.technique, scene.frames));
+  for (const layer of scene.layers ?? []) {
+    for (const effect of layer.effects) {
+      switch (effect.kind) {
+        case "tint": {
+          const {color, opacity} = effect.parameters;
+          const start = effect.startFrame ?? 0;
+          const end = effect.endFrame ?? scene.frames;
+          filters.push(`drawbox=color=0x${color.slice(1)}@${opacity}:t=fill:enable='gte(n,${start})*lt(n,${end})'`);
+          break;
+        }
+        default:
+          throw new Error(`No FFmpeg adapter for effect ${effect.kind}`);
+      }
+    }
+  }
   const blocks = showText ? sceneTextLayout(scene, copy, plan.style, w, h) : [];
   if (blocks.length && visual) filters.push("drawbox=color=black@0.62:t=fill");
   filters.push("setsar=1");
@@ -238,8 +185,11 @@ function sceneVideo({ cwd, scene, plan, copy, assetsDir, w, h, index, fonts, sho
 
 export function renderFFmpeg({ plan, copy, assetsDir, output, scale = 1, showText = true, maxFrames, sceneOffset = 0 }) {
   if (!Number.isFinite(scale) || scale <= 0 || scale > 1) throw new Error("scale must be in (0, 1].");
-  const { width, height, durationInFrames } = validatePlan(plan);
+  const metadata = validatePlan(plan);
+  const { width, height, durationInFrames } = metadata;
+  const {profile} = preflightRender(plan, "ffmpeg", {metadata});
   validateCopy(plan, copy);
+  checkLocalAssets(plan, assetsDir);
   if (maxFrames !== undefined && (!Number.isSafeInteger(maxFrames) || maxFrames < 1)) throw new Error("maxFrames must be a positive integer.");
   if (!Number.isSafeInteger(sceneOffset) || sceneOffset < 0) throw new Error("sceneOffset must be a nonnegative integer.");
   const renderedFrames = Math.min(durationInFrames, maxFrames ?? durationInFrames);
@@ -278,6 +228,7 @@ export function renderFFmpeg({ plan, copy, assetsDir, output, scale = 1, showTex
         "-map", "0:v:0", "-map", "[audio]", "-c:a", "aac", "-b:a", "192k");
     }
     ffmpeg(cwd, [...args, "-c:v", "copy", "-movflags", "+faststart", "result.mp4"]);
+    if (plan.requirements?.output) verifyMp4Profile(join(cwd, "result.mp4"), profile);
     renameSync(join(cwd, "result.mp4"), target);
     return target;
   } finally {

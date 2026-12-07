@@ -2,13 +2,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { loadProject } from "./projects.mjs";
 import { runHyperframes } from "./engine.mjs";
-
-export function engineName(name = "ffmpeg") {
-  if (!["ffmpeg", "hyperframes"].includes(name)) {
-    throw new Error(`Unsupported engine: ${name}. Choose ffmpeg or hyperframes.`);
-  }
-  return name;
-}
+import { projectEngine } from "./render-preflight.mjs";
 
 export async function runProject(project, cmd, args) {
   const {slug, kind, file} = project;
@@ -28,12 +22,9 @@ export async function runProject(project, cmd, args) {
     if (!selected) throw new Error("--engine needs ffmpeg or hyperframes");
   }
   const inputs = loadProject(project);
-  // Old prompt plans can still render without rewriting their local JSON.
-  const savedEngine = inputs.plan.engine === "remotion" ? "ffmpeg" : inputs.plan.engine;
-  const engine = engineName(selected ?? savedEngine);
+  const engine = projectEngine(inputs.plan, selected);
   const preview = cmd === "preview";
   const output = resolve("out", slug, `${engine}${preview ? "-preview" : ""}.mp4`);
-  mkdirSync(dirname(output), {recursive: true});
   if (engine === "ffmpeg") {
     if (args.length) throw new Error("FFmpeg uses video.json for its render settings.");
     const {renderFFmpeg} = await import("./render-ffmpeg.mjs");
