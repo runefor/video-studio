@@ -4,7 +4,10 @@ import { constants, copyFile, mkdir, mkdtemp, rename, rm, stat, writeFile } from
 import { dirname, extname, join, resolve } from "node:path";
 import { cameraPose } from "../src/prompt/camera.mjs";
 import { validateCopy, validatePlan } from "../src/prompt/plan.mjs";
-import { runHyperframes } from "./engine.mjs";
+import { hyperframesAssets, runHyperframes } from "./engine.mjs";
+import { checkLocalAssets } from "./local-assets.mjs";
+import { preflightRender } from "./render-preflight.mjs";
+import { PlanError } from "../src/prompt/scene-schema.mjs";
 
 const colors = {
   cinema: ["#10171c", "#fff4dd", "#a98159"],
@@ -100,7 +103,9 @@ window.__timelines.main = timeline;
 // plan, copy or asset gets a new snapshot without replacing the previous one.
 async function snapshot(plan, copy, assetsDir) {
   const metadata = validatePlan(plan);
+  preflightRender(plan, "hyperframes", {metadata});
   validateCopy(plan, copy);
+  checkLocalAssets(plan, assetsDir);
   const media = sources(plan, assetsDir);
   const html = documentFor(plan, copy, media, metadata);
   const root = resolve("private", plan.slug, "hyperframes");
@@ -109,14 +114,7 @@ async function snapshot(plan, copy, assetsDir) {
   try {
     const assets = join(staging, "assets");
     await mkdir(assets);
-    const font = plan.style === "cinema" ? "noto-serif-kr" : "noto-sans-kr";
-    const fontDir = new URL(`../node_modules/@fontsource/${font}/`, import.meta.url);
-    const files = [
-      ...media.values(),
-      {source: new URL("../node_modules/gsap/dist/gsap.min.js", import.meta.url), name: "gsap.min.js"},
-      {source: new URL("LICENSE", fontDir), name: "FONT-LICENSE.txt"},
-      ...["latin", "korean"].map(subset => ({source: new URL(`files/${font}-${subset}-400-normal.woff2`, fontDir), name: subset + ".woff2"})),
-    ];
+    const files = [...media.values(), ...hyperframesAssets(plan.style)];
     const hash = createHash("sha256").update(html);
     for (const {source, name} of files) {
       const file = join(assets, name);
@@ -139,6 +137,9 @@ async function snapshot(plan, copy, assetsDir) {
 }
 
 export async function renderHyperframes({plan, copy, assetsDir, output, preview = false, engineArgs = []}) {
+  if (!preview && plan.requirements?.output && engineArgs.length) {
+    throw new PlanError("UNSUPPORTED_PROFILE", "HyperFrames render flags cannot override a declared output profile");
+  }
   const dir = await snapshot(plan, copy, assetsDir);
   console.log(`HyperFrames project: ${dir}`);
   if (preview) return runHyperframes(["preview", dir, ...engineArgs]);

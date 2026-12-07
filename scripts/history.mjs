@@ -106,6 +106,11 @@ function compareScene(before, after, {assetsDir, copy}, number) {
       const scene = plan.scenes[number - 1];
       const visual = {...plan, scenes: [scene], music: undefined, voiceover: undefined,
         logo: number === plan.scenes.length ? plan.logo : undefined};
+      if (plan.requirements?.output) {
+        const output = {...plan.requirements.output};
+        delete output.audio;
+        visual.requirements = {...plan.requirements, output};
+      }
       const file = renderFFmpeg({plan: visual, copy, assetsDir, output: join(dir, name + ".mp4"),
         scale: 0.4, maxFrames: plan.fps * 6, sceneOffset: number - 1});
       clips.push({file, seconds: Number((scene.frames / plan.fps).toFixed(3))});
