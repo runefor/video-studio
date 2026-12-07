@@ -12,6 +12,7 @@
     "lint": "eslint src scripts",
     "test": "node --test scripts/*.test.mjs",
     "verify": "npm run typecheck && npm run lint && npm test",
+    "ci:local": "node scripts/ci-local.mjs",
     "studio": "node scripts/studio.mjs"
   },
   "dependencies": {
