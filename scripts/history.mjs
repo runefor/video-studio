@@ -103,8 +103,9 @@ function compareScene(before, after, {assetsDir, copy}, number) {
   const clips = [];
   try {
     for (const [name, plan] of [["before", before], ["after", after]]) {
-      const scene = plan.scenes[number - 1];
-      const visual = {...plan, scenes: [scene], music: undefined, voiceover: undefined,
+      const scene = {...plan.scenes[number - 1]};
+      delete scene.narration;
+      const visual = {...plan, scenes: [scene], music: undefined, voiceover: undefined, narrationSync: undefined,
         logo: number === plan.scenes.length ? plan.logo : undefined};
       if (plan.requirements?.output) {
         const output = {...plan.requirements.output};

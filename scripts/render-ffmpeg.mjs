@@ -2,11 +2,11 @@ import { spawnSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 
-import { cameraPose } from "../src/prompt/camera.mjs";
+import { cameraEase, cameraPose } from "../src/prompt/camera.mjs";
 import { validateCopy, validatePlan } from "../src/prompt/plan.mjs";
 import { checkLocalAssets } from "./local-assets.mjs";
-import { preflightRender, verifyMp4Profile } from "./render-preflight.mjs";
-import { sceneTextLayout, textStyles } from "./render-ffmpeg-text.mjs";
+import { preflightRender, verifyMp4Profile, verifyVideoExport } from "./render-preflight.mjs";
+import { captionLayout, sceneTextLayout, textStyles } from "./render-ffmpeg-text.mjs";
 
 export { sceneTextLayout };
 
@@ -95,7 +95,8 @@ function makePlate(cwd, style, w, h, index) {
 // keeps slow pans smooth, and each input frame retains its timestamp.
 function cameraWindow(technique, frames) {
   // The perspective filter counts output frames from one.
-  const progress = `((on-1)/${Math.max(1, frames - 1)})`;
+  const linear = `((on-1)/${Math.max(1, frames - 1)})`;
+  const progress = cameraEase(technique) === "none" ? linear : `(1-(1-${linear})^3)`;
   const start = cameraPose(technique, 0), end = cameraPose(technique, 1);
   const interpolate = (a, b) => a === b ? String(a) : `(${a}+(${b}-${a})*${progress})`;
   const zoom = interpolate(start.scale, end.scale);
@@ -169,6 +170,16 @@ function sceneVideo({ cwd, scene, plan, copy, assetsDir, w, h, index, fonts, sho
       filters.push(`drawtext=${font}:textfile=${file}:expansion=none:fontcolor=0x${color}:fontsize=${px}:x=${x}:y='${top}+${travel}*max(0,1-n/${enter})^2'`);
     }
   }
+  if (showText) {
+    for (const [i, cue] of (scene.captions ?? []).entries()) {
+      const {size, text} = captionLayout(copy[cue.key], w, h);
+      const file = `caption-${i}.txt`;
+      writeFileSync(join(cwd, file), text, {mode: 0o600});
+      const position = `x=(w-tw)/2:y=h-th-${Math.round(h * 0.065)}`;
+      const box = `box=1:boxcolor=0x211816@0.90:boxborderw=${Math.max(2, Math.round(size * 0.32))}`;
+      filters.push(`drawtext=${fonts.sans}:textfile=${file}:expansion=none:fontcolor=0xfff4e4:fontsize=${size}:line_spacing=${Math.round(size * 0.24)}:${position}:${box}:enable='gte(n,${cue.startFrame})*lt(n,${cue.endFrame})'`);
+    }
+  }
   const segment = `scene-${index}.mp4`;
   let stream = ["-map", "0:v:0", "-vf", filters.join(",")];
   if (logo) {
@@ -198,7 +209,7 @@ export function renderFFmpeg({ plan, copy, assetsDir, output, scale = 1, showTex
   mkdirSync(dirname(target), { recursive: true });
   const cwd = mkdtempSync(join(dirname(target), ".render-"));
   try {
-    const needsFonts = showText && plan.scenes.some(scene => scene.title || scene.body);
+    const needsFonts = showText && plan.scenes.some(scene => scene.title || scene.body || scene.captions?.length);
     const fonts = needsFonts ? { serif: stageFont(cwd, "serif"), sans: stageFont(cwd, "sans") } : null;
     const entries = [];
     let remaining = renderedFrames;
@@ -228,8 +239,12 @@ export function renderFFmpeg({ plan, copy, assetsDir, output, scale = 1, showTex
         "-map", "0:v:0", "-map", "[audio]", "-c:a", "aac", "-b:a", "192k");
     }
     ffmpeg(cwd, [...args, "-c:v", "copy", "-movflags", "+faststart", "result.mp4"]);
-    if (plan.requirements?.output) verifyMp4Profile(join(cwd, "result.mp4"), profile);
-    renameSync(join(cwd, "result.mp4"), target);
+    const result = join(cwd, "result.mp4");
+    if (plan.requirements?.output || plan.narrationSync) {
+      verifyMp4Profile(result, profile, {audioSeconds: plan.narrationSync ? duration : undefined});
+    }
+    if (plan.narrationSync) verifyVideoExport(result, {width: w, height: h, fps: plan.fps, durationInFrames: renderedFrames});
+    renameSync(result, target);
     return target;
   } finally {
     rmSync(cwd, { recursive: true, force: true });

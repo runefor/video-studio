@@ -4,7 +4,7 @@ import {recommendTechniques, techniques} from "../src/prompt/techniques.mjs";
 
 test("the catalog separates directly supported camera moves from editing guidance", () => {
   assert.deepEqual(techniques.filter(item => item.applicable).map(item => item.id),
-    ["locked", "push-in", "pull-back", "pan-right"]);
+    ["locked", "push-in", "pull-back", "pan-right", "cinematic-drift"]);
   assert.equal(new Set(techniques.map(item => item.id)).size, techniques.length);
   for (const item of techniques) {
     assert.ok(item.prompt && item.useWhen && item.description);

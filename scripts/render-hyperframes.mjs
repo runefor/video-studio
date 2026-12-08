@@ -2,11 +2,12 @@ import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
 import { constants, copyFile, mkdir, mkdtemp, rename, rm, stat, writeFile } from "node:fs/promises";
 import { dirname, extname, join, resolve } from "node:path";
-import { cameraPose } from "../src/prompt/camera.mjs";
+import { cameraEase, cameraPose } from "../src/prompt/camera.mjs";
+import { captionLayout } from "./render-ffmpeg-text.mjs";
 import { validateCopy, validatePlan } from "../src/prompt/plan.mjs";
 import { hyperframesAssets, runHyperframes, runHyperframesJob } from "./engine.mjs";
 import { checkLocalAssets } from "./local-assets.mjs";
-import { preflightRender, verifyHeroExport } from "./render-preflight.mjs";
+import { preflightRender, verifyMp4Profile, verifyVideoExport } from "./render-preflight.mjs";
 import { PlanError } from "../src/prompt/scene-schema.mjs";
 import { heroModels, motionHeroBackend } from "../src/prompt/hero-models.mjs";
 import { loadHeroAsset } from "./hero-assets.mjs";
@@ -47,7 +48,7 @@ function documentFor({plan, copy, files, metadata, quality, useMotion}) {
   const cameraTweens = [];
   const heroScenes = [];
   let frames = 0;
-  const clips = plan.scenes.map(({title, body, frames: count, image, video, technique, layers}, i) => {
+  const clips = plan.scenes.map(({title, body, frames: count, image, video, technique, layers, captions}, i) => {
     const startFrame = frames;
     const start = frames / fps;
     frames += count;
@@ -59,10 +60,10 @@ function documentFor({plan, copy, files, metadata, quality, useMotion}) {
     const model = layers?.find(layer => layer.kind === "model");
     let shape = path || model ? "" : `<div class="shape" style="transform:rotate(${i * 17 - 21}deg)"></div>`;
     if (technique) {
-      const id = `${video ? "video" : image ? "image" : "camera"}-${i}`;
-      if (!path) shape = `<div id="${id}" data-camera style="position:absolute;inset:0">${shape}</div>`;
+      const id = `${video ? "video" : image ? "image" : model ? "hero" : "camera"}-${i}`;
+      if (!path && !model) shape = `<div id="${id}" data-camera style="position:absolute;inset:0">${shape}</div>`;
       const from = cameraPose(technique, 0);
-      const to = { ...cameraPose(technique, count > 1 ? 1 : 0), duration: (count - 1) / fps, ease: "none" };
+      const to = { ...cameraPose(technique, count > 1 ? 1 : 0), duration: (count - 1) / fps, ease: cameraEase(technique) };
       cameraTweens.push(`timeline.fromTo("#${id}", ${JSON.stringify(from)}, ${JSON.stringify(to)}, ${start});`);
     }
     const titleSize = title ? Math.min(109, Math.floor((width * .78) / Math.ceil(Math.sqrt([...copy[title]].length * 1.45)))) : 0;
@@ -74,12 +75,17 @@ function documentFor({plan, copy, files, metadata, quality, useMotion}) {
       heroScenes.push({canvas: id, start: startFrame, frames: count, asset: files.get("model:" + model.asset).name,
         rotationY: model.rotationY ?? [0, 0]});
     }
+    const subtitles = (captions ?? []).map(({key, startFrame: cueStart, endFrame}, j) => {
+      const {size, text} = captionLayout(copy[key], width, height);
+      return `<div id="caption-${i}-${j}" class="clip subtitle" data-track-kind="captions" data-track-index="5" data-start="${(startFrame + cueStart) / fps}" data-duration="${(endFrame - cueStart) / fps}" style="font-size:${size}px"><span>${escapeText(text)}</span></div>`;
+    }).join("\n");
     return `${media}
 <section id="scene-${i}" ${timing} data-track-index="1" data-track-kind="graphics" data-media="${Boolean(path)}"${path && !title && !body ? ' style="background:transparent"' : ""}>
   ${shape}${canvas}
   <div class="words">${title ? `<h1 style="font-size:${titleSize}px">${escapeText(copy[title])}</h1>` : ""}
   ${body ? `<p style="font-size:${bodySize}px">${escapeText(copy[body])}</p>` : ""}</div>
-</section>`;
+</section>
+${subtitles}`;
   });
   if (plan.logo) {
     const last = plan.scenes.at(-1).frames / fps;
@@ -102,6 +108,8 @@ section[data-media="true"]{color:white;background:linear-gradient(0deg,rgba(6,8,
 .words{position:absolute;left:10%;bottom:12%;width:80%;overflow-wrap:anywhere;white-space:pre-wrap}
 h1,p{margin:0;line-height:1.23;letter-spacing:-.04em;text-shadow:0 1px 15px ${ground}30}
 p{margin-top:.75em;line-height:1.45}
+.subtitle{position:absolute;z-index:5;left:0;right:0;bottom:6.5%;text-align:center;white-space:pre-line;color:#fff4e4;line-height:1.24;pointer-events:none}
+.subtitle span{display:inline-block;max-width:87%;background:#211816e6;border-radius:.2em;padding:.24em .32em}
 </style><script src="assets/gsap.min.js"></script></head><body>
 <div id="main" data-composition-id="main" data-width="${width}" data-height="${height}" data-fps="${fps}" data-start="0" data-duration="${seconds}">
 ${clips.join("\n")}
@@ -164,20 +172,26 @@ export async function renderHyperframes({plan, copy, assetsDir, output, preview 
     throw new PlanError("UNSUPPORTED_PROFILE", "HyperFrames render flags cannot override a declared output profile");
   }
   const models = heroModels(plan).length;
-  if (models && !preview && engineArgs.length) {
-    throw new PlanError("UNSUPPORTED_PROFILE", "Hero3D exports use fixed HyperFrames capture settings");
+  const verified = models || plan.narrationSync;
+  if (verified && !preview && engineArgs.length) {
+    throw new PlanError("UNSUPPORTED_PROFILE", "Hero3D and narrated exports use fixed HyperFrames capture settings");
   }
   const dir = await snapshot(plan, copy, assetsDir, preview ? "preview" : "export");
   console.log(`HyperFrames project: ${dir}`);
   if (preview) return runHyperframes(["preview", dir, ...engineArgs]);
   await mkdir(dirname(resolve(output)), {recursive: true});
-  if (models) {
+  if (verified) {
     const staging = await mkdtemp(join(dirname(resolve(output)), ".hero-render-"));
     try {
       const file = join(staging, "result.mp4");
       await runHyperframesJob(["render", dir, "--fps", String(plan.fps), "--output", file, "--workers", "1",
         "--no-best-effort", "--browser-timeout", "30", "--player-ready-timeout", "30000", "--protocol-timeout", "30000"]);
-      verifyHeroExport(file, validatePlan(plan));
+      const metadata = validatePlan(plan);
+      verifyVideoExport(file, metadata);
+      if (plan.narrationSync) {
+        verifyMp4Profile(file, {container: "mp4", codec: "h264", pixelFormat: "yuv420p", audio: "aac"},
+          {audioSeconds: metadata.durationInFrames / metadata.fps});
+      }
       await rename(file, resolve(output));
       return;
     } finally {

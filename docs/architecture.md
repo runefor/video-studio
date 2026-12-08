@@ -13,6 +13,14 @@ New prompt projects save `schemaVersion: 1` and an unsigned 32-bit `seed` (defau
 
 Plans with an absent version or `schemaVersion: 0` still work and are read without rewriting the file. `npm run studio -- migrate <slug>` explicitly saves v1 under edit history. It assigns IDs once in scene order and replaces the saved legacy Remotion choice with its current effective FFmpeg adapter. Use `undo <slug>` to restore the previous plan.
 
+### Narrated scenes
+
+`scene.narration` contains ordered `copy.md` keys. On Windows, `studio narrate <slug>` synthesizes each line with Microsoft Heami Desktop, measures decoded PCM, and places it on the same frame clock as the scene. Speech starts 0.4 seconds into each narrated scene with 0.32 seconds between clips, rounded to whole frames. A line that exceeds its scene aborts publication. The command writes one local WAV and scene-local `captions` windows, then publishes the plan through edit history. The copy table stays the only text source.
+
+`scene.captions` also accepts manually measured `{key, startFrame, endFrame}` windows for an existing `voiceover`. Windows are ordered, non-overlapping, and use an inclusive start and exclusive end. Generated plans bind the audio to the copy, FPS, scene order and durations with `narrationSync`. Changing that timing or text requires generating the audio again. Camera edits preserve the alignment.
+
+The `cinematic-drift` camera technique uses a small push-in and horizontal offset with cubic ease-out. Both adapters sample it on the scene clock. In HyperFrames, a scene with only a Hero3D model applies the framing to the rendered canvas. FFmpeg and HyperFrames consume the same caption windows when producing an MP4.
+
 Scene `layers` are optional. An `adjustment` layer contains effects in paint order, above the background and below the copy and logo. Each effect uses its own `kind` to select the parameter schema. Frame windows are scene-local and use an inclusive start and exclusive end, defaulting to `0` and the scene's `frames`. Durations are integer frames at the plan FPS. An edit that shortens the scene past an explicit end frame is rejected.
 
 A `model` layer can describe a local asset and its required geometry features and output passes. For native 3D in a prompt project, select HyperFrames and use the [Hero3D WebGL2 adapter](#hero3d-in-hyperframes). For FFmpeg, reference a locally rendered image or video as the scene background. Physical import transforms, recipe and source hashes, and compiler provenance belong to the [asset manifest contract](https://github.com/runefor/video-studio/issues/12).

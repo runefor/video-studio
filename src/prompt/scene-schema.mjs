@@ -47,8 +47,8 @@ export function migratePlan(plan) {
   };
 }
 
-const planFields = ["schemaVersion", "seed", "slug", "format", "style", "fps", "scenes", "engine", "template", "logo", "music", "voiceover", "requirements"];
-const sceneFields = ["id", "kind", "frames", "title", "body", "role", "image", "video", "technique", "layers"];
+const planFields = ["schemaVersion", "seed", "slug", "format", "style", "fps", "scenes", "engine", "template", "logo", "music", "voiceover", "narrationSync", "requirements"];
+const sceneFields = ["id", "kind", "frames", "title", "body", "role", "image", "video", "technique", "layers", "narration", "captions"];
 const geometryFeatures = ["skinning", "morph-targets", "transparency", "alpha-test", "uv-sets", "vertex-colors", "textures", "shadows"];
 
 function claimId(value, ids, label) {
@@ -109,10 +109,32 @@ function checkLayer(layer, ids, frames, label) {
   }
 }
 
+const isCopyKey = key => typeof key === "string" && key.trim().length > 0;
+
+function checkNarratedScene(scene, label) {
+  if (scene.narration !== undefined &&
+      (!Array.isArray(scene.narration) || !scene.narration.length || !scene.narration.every(isCopyKey))) {
+    throw new PlanError("INVALID_PLAN", `${label}.narration needs one or more copy.md keys`);
+  }
+  if (scene.captions === undefined) return;
+  if (!Array.isArray(scene.captions)) throw new PlanError("INVALID_PLAN", `${label}.captions must be an array`);
+  let previousEnd = 0;
+  for (const cue of scene.captions) {
+    checkShape(cue, ["key", "startFrame", "endFrame"], `${label} caption`);
+    if (!isCopyKey(cue.key)) throw new PlanError("INVALID_PLAN", `${label} caption needs a copy.md key`);
+    if (!Number.isSafeInteger(cue.startFrame) || !Number.isSafeInteger(cue.endFrame) ||
+        cue.startFrame < previousEnd || cue.endFrame <= cue.startFrame || cue.endFrame > scene.frames) {
+      throw new PlanError("INVALID_TIMING", `${label} captions must be ordered, non-overlapping frame windows within ${scene.frames} frames`);
+    }
+    previousEnd = cue.endFrame;
+  }
+}
+
 export function checkVersionedPlan(plan) {
   if (plan.schemaVersion === undefined || plan.schemaVersion === 0) {
-    if (plan.scenes.some(scene => scene?.layers !== undefined) || plan.requirements !== undefined) {
-      throw new PlanError("INVALID_PLAN", "Scene layers and requirements need schemaVersion 1");
+    if (plan.scenes.some(scene => scene?.layers !== undefined || scene?.narration !== undefined || scene?.captions !== undefined) ||
+        plan.requirements !== undefined || plan.narrationSync !== undefined) {
+      throw new PlanError("INVALID_PLAN", "Scene layers, narration, captions and requirements need schemaVersion 1");
     }
     return;
   }
@@ -120,6 +142,9 @@ export function checkVersionedPlan(plan) {
     throw new PlanError("UNSUPPORTED_SCHEMA", `Unsupported scene plan schema version: ${JSON.stringify(plan.schemaVersion)}`);
   }
   checkShape(plan, planFields, "Plan");
+  if (plan.narrationSync !== undefined && (typeof plan.narrationSync !== "string" || !/^[a-f\d]{64}$/.test(plan.narrationSync) || !plan.voiceover)) {
+    throw new PlanError("INVALID_PLAN", "Generated narration needs a voiceover and a valid narrationSync");
+  }
   if (!Number.isInteger(plan.seed) || plan.seed < 0 || plan.seed > 0xffffffff) {
     throw new PlanError("INVALID_PLAN", "Plan seed must be an unsigned 32-bit integer");
   }
@@ -129,6 +154,7 @@ export function checkVersionedPlan(plan) {
     checkShape(scene, sceneFields, label);
     claimId(scene.id, ids, label);
     if (scene.kind !== sceneKind(scene)) throw new PlanError("INVALID_PLAN", `${label} kind must match its background: ${sceneKind(scene)}`);
+    checkNarratedScene(scene, label);
     if (scene.layers === undefined) return;
     if (!Array.isArray(scene.layers)) throw new PlanError("INVALID_PLAN", `${label}.layers must be an array`);
     scene.layers.forEach((layer, j) => checkLayer(layer, ids, scene.frames, `${label} layer ${j + 1}`));

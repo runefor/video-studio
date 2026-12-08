@@ -18,7 +18,8 @@ const usage = `npm run studio -- make "프롬프트" [--engine ffmpeg|hyperframe
                   edit <slug> <장면 번호> [--seconds <초> | --add-seconds <초>] [--technique <ID>] [--no-compare]
                   undo <slug> | review <slug> [--file <MP4>]
                   guide "[요청]" [--project <slug>] [--search <공개 검색어>] [--pin <URL>] [--board <ID>] [--offline] [--no-clips] [--json]
-                  apply <slug> <장면 번호> <locked|push-in|pull-back|pan-right|default>
+                  apply <slug> <장면 번호> <locked|push-in|pull-back|pan-right|cinematic-drift|default>
+                  narrate <slug>
                   techniques [--engine <engine>]
                   preflight <slug> [--engine <engine>] [--json] | migrate <slug>
                   list | preview <slug> [--engine <engine>] | render <slug> [engine options]
@@ -64,6 +65,12 @@ async function main([command, ...args]) {
       return migratePlan(current);
     });
     return console.log(`${project.slug} · schemaVersion ${plan.schemaVersion}`);
+  }
+  if (command === "narrate") {
+    if (args.length !== 1) throw new Error(usage);
+    const {narrateProject} = await import("./narrate.mjs");
+    const {path, cueCount} = narrateProject(findProject(args[0]));
+    return console.log(`내레이션과 자막 ${cueCount}개 생성 · ${path}`);
   }
   if (["compare", "choose", "edit", "undo", "review"].includes(command)) {
     const options = {
