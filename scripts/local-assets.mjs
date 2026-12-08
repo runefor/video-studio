@@ -3,7 +3,7 @@ import { basename, isAbsolute, join, relative, sep } from "node:path";
 import { PlanError } from "../src/prompt/scene-schema.mjs";
 
 function localFile(root, file) {
-  const inside = relative(root, realpathSync(file));
+  const inside = relative(root, file);
   return inside !== ".." && !inside.startsWith(".." + sep) && !isAbsolute(inside);
 }
 
@@ -12,15 +12,23 @@ export function checkLocalAssets(plan, directory) {
   assets.delete(undefined);
   if (!assets.size) return;
   const root = realpathSync(directory);
-  for (const asset of assets) {
-    const file = join(root, asset);
-    if (!statSync(file, {throwIfNoEntry: false})?.isFile()) {
-      throw new PlanError("MISSING_ASSET", `Missing media: public/${plan.slug}/${asset}`);
-    }
-    if (!localFile(root, file)) {
-      throw new PlanError("INVALID_ASSET_PATH", `Media resolves outside public/${plan.slug}: ${asset}`);
-    }
+  for (const asset of assets) resolveAssetUnder(root, asset, plan.slug);
+}
+
+export function resolveLocalAsset(directory, asset, slug) {
+  return resolveAssetUnder(realpathSync(directory), asset, slug);
+}
+
+function resolveAssetUnder(root, asset, slug) {
+  const file = join(root, asset);
+  if (!statSync(file, {throwIfNoEntry: false})?.isFile()) {
+    throw new PlanError("MISSING_ASSET", `Missing media: public/${slug}/${asset}`);
   }
+  const resolved = realpathSync(file);
+  if (!localFile(root, resolved)) {
+    throw new PlanError("INVALID_ASSET_PATH", `Media resolves outside public/${slug}: ${asset}`);
+  }
+  return resolved;
 }
 
 export function checkProjectCopyLocation(directory) {
@@ -30,7 +38,7 @@ export function checkProjectCopyLocation(directory) {
     throw new PlanError("INVALID_ASSET_PATH", "Project assets directory must resolve inside public/<slug>");
   }
   const file = join(root, "copy.md");
-  if (statSync(file, {throwIfNoEntry: false})?.isFile() && !localFile(root, file)) {
+  if (statSync(file, {throwIfNoEntry: false})?.isFile() && !localFile(root, realpathSync(file))) {
     throw new PlanError("INVALID_ASSET_PATH", "copy.md must resolve inside the project assets directory");
   }
 }

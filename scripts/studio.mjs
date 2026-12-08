@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { discoverTechniques, recommendTechniques } from "../src/prompt/techniques.mjs";
 import { migratePlan, PlanError } from "../src/prompt/scene-schema.mjs";
+import { heroModels } from "../src/prompt/hero-models.mjs";
 import { planBrief } from "./brief.mjs";
 import { runProject } from "./render-project.mjs";
 import { engineName, preflightRender, projectEngine } from "./render-preflight.mjs";
@@ -43,8 +44,15 @@ async function main([command, ...args]) {
     if (positionals.length !== 1) throw new Error(usage);
     const project = findProject(positionals[0]);
     if (project.kind !== "prompt") throw new Error("프롬프트로 만든 프로젝트를 선택하세요.");
-    const {plan, metadata} = loadProject(project);
+    const {plan, metadata, assetsDir} = loadProject(project);
     const result = preflightRender(plan, projectEngine(plan, values.engine), {metadata, inspectRuntime: true});
+    const models = heroModels(plan);
+    if (models.length) {
+      const {loadHeroAsset} = await import("./hero-assets.mjs");
+      const {heroRuntimeFiles} = await import("./hyperframes-hero-assets.mjs");
+      heroRuntimeFiles();
+      for (const model of models) loadHeroAsset(model, assetsDir, project.slug);
+    }
     return console.log(values.json ? JSON.stringify(result, null, 2) : `${project.slug}: ${result.engine} (${result.backend}) · ${result.width}×${result.height} · ${result.profile.kind}`);
   }
   if (command === "migrate") {

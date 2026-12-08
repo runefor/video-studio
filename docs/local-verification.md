@@ -37,6 +37,12 @@ The same command is intended for Windows, macOS and Linux. The following runs co
 
 These results describe tested configurations. Record the OS, Node.js, FFmpeg and browser versions along with the engines exercised when verifying another environment.
 
+### Optional Hero3D browser regression
+
+After `npm ci`, provide the local Chrome or Chromium path as above and set `STUDIO_VERIFY_HERO3D=1` before running `node --test scripts/hero3d-browser.test.mjs`. The test generates its own PBR GLB, renders a two-shot MP4 through the Studio CLI, checks decoded pixels, verifies repeated and reordered browser seeks, induces context loss, and opens the existing motionmaxxing 3D demo. It uses the same-backend browser pixel hash as its seek comparison, without assuming equality across different drivers or platforms.
+
+Once the [private Motion SDK archive](architecture.md#use-motion-core-for-hero3d-frame-capture) is available locally, also set `STUDIO_VERIFY_MOTION=1` to run the same render and seek checks through the Motion capture path. The archive is optional in the public repository's default CI.
+
 ## Repository checks
 
 The [onboarding workflow](../.github/workflows/onboarding.yml) runs artifact-path and redacted secret checks, then installs the locked dependencies and verifies a synthetic FFmpeg export on Ubuntu. See the [privacy boundary](privacy.md) for what these checks cover.

@@ -3,6 +3,8 @@ import { statSync } from "node:fs";
 import { requireRenderCapabilities } from "../src/prompt/render-contract.mjs";
 import { PlanError, planVersion } from "../src/prompt/scene-schema.mjs";
 import { hyperframesAssets, hyperframesPackage, localBrowser } from "./engine.mjs";
+import { motionHeroBackend } from "../src/prompt/hero-models.mjs";
+import { loadMotionCore } from "./motion-sdk.mjs";
 
 export function engineName(name = "ffmpeg") {
   if (!["ffmpeg", "hyperframes"].includes(name)) {
@@ -35,6 +37,8 @@ function browserVersion() {
 
 function inspectTool(name) {
   switch (name) {
+    case "motion":
+      return loadMotionCore().version;
     case "browser":
       return browserVersion();
     case "hyperframes": {
@@ -62,6 +66,7 @@ export function preflightRender(plan, engine, {metadata, inspectRuntime = false}
   const expectedTools = plan.requirements?.tools ?? {};
   const requiredTools = new Set(inspectRuntime ? toolNames : Object.keys(expectedTools));
   if (engine === "hyperframes") requiredTools.add("hyperframes");
+  if (capabilities.backend === motionHeroBackend) requiredTools.add("motion");
   if (engine === "ffmpeg" && plan.requirements?.output) requiredTools.add("ffprobe");
   const tools = {};
   for (const name of requiredTools) {
@@ -123,5 +128,15 @@ export function verifyMp4Profile(file, profile) {
       video.length !== 1 || video[0].codec_name !== profile.codec || video[0].pix_fmt !== profile.pixelFormat ||
       (profile.audio === "none" ? audio.length !== 0 : audio.length !== 1 || audio[0].codec_name !== profile.audio)) {
     throw new PlanError("OUTPUT_PROFILE_MISMATCH", "Rendered MP4 does not match the declared profile");
+  }
+}
+
+export function verifyHeroExport(file, {width, height, fps, durationInFrames}) {
+  const result = probe("ffprobe", ["-v", "error", "-count_frames", "-select_streams", "v:0",
+    "-show_entries", "stream=codec_name,width,height,r_frame_rate,nb_read_frames", "-of", "json", file], {timeout: 30_000});
+  const video = result && JSON.parse(result).streams?.[0];
+  if (!video || video.codec_name !== "h264" || video.width !== width || video.height !== height ||
+      video.r_frame_rate !== `${fps}/1` || Number(video.nb_read_frames) !== durationInFrames) {
+    throw new PlanError("INCOMPLETE_RENDER", "The staged Hero3D MP4 does not contain the expected decoded frames");
   }
 }

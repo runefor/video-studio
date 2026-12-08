@@ -1,4 +1,5 @@
 // hero3d.js: one seek-safe hero 3D object for a motionmaxxing film (ported from motion-unslop v2 + the gen-1 SVG-logo extrusion).
+// Video Studio adds in-memory GLB setup, explicit resize, and owned WebGL resource disposal.
 //
 // Runs INSIDE the renderer (plain HTML + Motion runtime, or HyperFrames) on Three.js r186. No Blender, no DCC, no network at render time.
 // Normal use is through the Motion runtime: M.hero3d(canvas, { objects | build, state }) loads this module for you (see runtime/README.md "3D").
@@ -32,6 +33,7 @@ import { RenderPass } from "./vendor/addons/postprocessing/RenderPass.js";
 import { UnrealBloomPass } from "./vendor/addons/postprocessing/UnrealBloomPass.js";
 import { BokehPass } from "./vendor/addons/postprocessing/BokehPass.js";
 import { OutputPass } from "./vendor/addons/postprocessing/OutputPass.js";
+import { disposeSceneResources } from "./resources.js";
 
 export { THREE };
 
@@ -456,7 +458,8 @@ function roundedRectShape(w, h, r) {
 }
 
 async function buildObject(o, defaults) {
-  const mat = o.materialInstance || makeMaterial(o.material ?? defaults.material, o.color, o.materialParams);
+  const mat = o.kind === "gltf" && !o.material ? null :
+    o.materialInstance || makeMaterial(o.material ?? defaults.material, o.color, o.materialParams);
   const root = new THREE.Group();
   let mixer = null;
   switch (o.kind) {
@@ -535,7 +538,8 @@ async function buildObject(o, defaults) {
       break;
     }
     case "gltf": {
-      const gltf = await new GLTFLoader().loadAsync(o.src);
+      const loader = new GLTFLoader();
+      const gltf = o.data ? await loader.parseAsync(o.data, "") : await loader.loadAsync(o.src);
       const model = gltf.scene;
       if (o.material)
         model.traverse((m) => {
@@ -543,7 +547,9 @@ async function buildObject(o, defaults) {
         });
       const box = new THREE.Box3().setFromObject(model),
         size = box.getSize(new THREE.Vector3());
-      const k = (o.fit ?? 2) / Math.max(size.x, size.y, size.z); // fit longest side to `fit`
+      const extent = Math.max(size.x, size.y, size.z);
+      if (!Number.isFinite(extent) || extent <= 0) throw new Error("hero3d: model has no drawable extent");
+      const k = (o.fit ?? 2) / extent; // fit longest side to `fit`
       model.scale.setScalar(k);
       model.position.copy(box.getCenter(new THREE.Vector3()).multiplyScalar(-k));
       root.add(model);
@@ -613,8 +619,7 @@ async function buildObject(o, defaults) {
  *   animTime: glTF clip time (defaults to t);  warpTime: phase of the liquid warp (materialParams.warp)
  */
 export async function createHero3D(canvas, opts = {}) {
-  const W = opts.width ?? 1920,
-    H = opts.height ?? 1080;
+  opts.signal?.throwIfAborted();
   const renderer = new THREE.WebGLRenderer({
     canvas,
     alpha: true,
@@ -623,6 +628,24 @@ export async function createHero3D(canvas, opts = {}) {
     premultipliedAlpha: true,
     powerPreference: "high-performance",
   });
+  const cleanup = [() => {
+    renderer.dispose();
+    if (opts.releaseContext) renderer.forceContextLoss();
+  }];
+  const dispose = () => {
+    while (cleanup.length) cleanup.pop()();
+  };
+  try {
+    return await initializeHero3D(canvas, renderer, opts, cleanup, dispose);
+  } catch (error) {
+    dispose();
+    throw error;
+  }
+}
+
+async function initializeHero3D(canvas, renderer, opts, cleanup, dispose) {
+  let W = opts.width ?? 1920;
+  let H = opts.height ?? 1080;
   renderer.setPixelRatio(opts.pixelRatio ?? 1);
   renderer.setSize(W, H, false);
   renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -636,12 +659,19 @@ export async function createHero3D(canvas, opts = {}) {
   renderer.shadowMap.type = THREE.PCFShadowMap;
 
   const scene = new THREE.Scene();
+  const ownedRoots = [scene];
+  if (opts.releaseContext) cleanup.push(() => disposeSceneResources(ownedRoots));
   if (opts.background) scene.background = new THREE.Color(opts.background);
   else renderer.setClearColor(0x000000, 0);
 
   // --- objects
   const specs = opts.objects ?? (opts.kind ? [{ id: "hero", ...opts }] : []);
-  const objects = await Promise.all(specs.map((s) => buildObject(s, opts)));
+  const built = await Promise.allSettled(specs.map(s => buildObject(s, opts)));
+  const objects = built.filter(result => result.status === "fulfilled").map(result => result.value);
+  for (const object of objects) ownedRoots.push(object.root);
+  const failed = built.find(result => result.status === "rejected");
+  if (failed) throw failed.reason;
+  opts.signal?.throwIfAborted();
   // `parent: '<id>'` nests an object under another (a mark built from parts moves as ONE object).
   // Safe with the per-frame reset: renderAt sets each root's LOCAL transform, parents first or not.
   const byId = Object.fromEntries(objects.map((o) => [o.id, o]));
@@ -653,7 +683,10 @@ export async function createHero3D(canvas, opts = {}) {
 
   // --- environment (+ optional sweep card baked per frame)
   const pmrem = new THREE.PMREMGenerator(renderer);
+  cleanup.push(() => pmrem.dispose());
   const envScene = await loadEnvScene(opts.envMap, opts.envBoost ?? 4);
+  ownedRoots.push(envScene);
+  opts.signal?.throwIfAborted();
   const sw = {
     width: 0.8, // keep it NARROW (~4 deg): a wide card flashes the whole object instead of travelling
     intensity: 14,
@@ -670,6 +703,10 @@ export async function createHero3D(canvas, opts = {}) {
   const baseEnv = pmrem.fromScene(envScene, 0.02, 0.1, 100, { size: envSize });
   let sweepEnv = null,
     sweepKey = null;
+  cleanup.push(() => {
+    sweepEnv?.dispose();
+    baseEnv.dispose();
+  });
   function envFor(sweep) {
     if (sweep == null || sweep <= 0 || sweep >= 1) return baseEnv.texture;
     const k = Math.round(sweep * 1e4); // cache by value: repeated seeks cost nothing
@@ -735,6 +772,7 @@ export async function createHero3D(canvas, opts = {}) {
   const ctx = { W, H, THREE, scene, camera, keyLight, rimLight, key, pulse, ease, rng, f: 0, t: 0 };
   if (opts.build) {
     const made = await opts.build(THREE, scene, camera, ctx);
+    opts.signal?.throwIfAborted();
     const list = Array.isArray(made) ? made.map((m, i) => [m.name || "obj" + i, m]) : Object.entries(made || {});
     for (const [id, ob] of list) {
       const root = ob.isObject3D ? ob : ob.root;
@@ -756,6 +794,10 @@ export async function createHero3D(canvas, opts = {}) {
       samples: opts.msaa ?? 4,
     });
     composer = new EffectComposer(renderer, rt);
+    cleanup.push(() => {
+      for (const pass of composer.passes) pass.dispose();
+      composer.dispose();
+    });
     composer.setPixelRatio(opts.pixelRatio ?? 1);
     composer.setSize(W, H);
     composer.addPass(new RenderPass(scene, camera));
@@ -863,16 +905,18 @@ export async function createHero3D(canvas, opts = {}) {
     camera,
     renderer,
     canvas,
-    W,
-    H,
+    get W() { return W; },
+    get H() { return H; },
     objects: Object.fromEntries(objects.map((o) => [o.id, o])),
-    dispose() {
-      composer?.dispose();
-      baseEnv.dispose();
-      sweepEnv?.dispose();
-      pmrem.dispose();
-      renderer.dispose();
+    resize(width, height) {
+      W = ctx.W = width;
+      H = ctx.H = height;
+      camera.aspect = W / H;
+      camera.updateProjectionMatrix();
+      renderer.setSize(W, H, false);
+      composer?.setSize(W, H);
     },
+    dispose,
   };
   ctx.hero = handle;
   renderAt(0, undefined, 0); // warm-up draw: compiles the post chain and any transmission pass now, not on the first sought frame

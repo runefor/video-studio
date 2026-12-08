@@ -91,13 +91,17 @@ function checkLayer(layer, ids, frames, label) {
       layer.effects.forEach((effect, i) => checkEffect(effect, ids, frames, `${label} effect ${i + 1}`));
       break;
     case "model":
-      checkShape(layer, ["id", "kind", "asset", "features", "passes"], label);
+      checkShape(layer, ["id", "kind", "asset", "features", "passes", "rotationY"], label);
       claimId(layer.id, ids, label);
       checkAsset(layer.asset);
       if (!/\.(?:glb|gltf)$/i.test(layer.asset) ||
           (layer.features !== undefined && (!Array.isArray(layer.features) || layer.features.some(feature => !geometryFeatures.includes(feature)))) ||
           (layer.passes !== undefined && (!Array.isArray(layer.passes) || layer.passes.some(pass => !["color", "alpha", "depth"].includes(pass))))) {
         throw new PlanError("INVALID_PLAN", `${label} needs a local GLB/glTF asset and recognized geometry features and passes`);
+      }
+      if (layer.rotationY !== undefined && (!Array.isArray(layer.rotationY) || layer.rotationY.length !== 2 ||
+          layer.rotationY.some(value => !Number.isFinite(value) || Math.abs(value) > 360))) {
+        throw new PlanError("INVALID_PLAN", `${label}.rotationY needs two angles in degrees between -360 and 360`);
       }
       break;
     default:
