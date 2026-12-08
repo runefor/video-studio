@@ -1,5 +1,6 @@
 import { checkShape, PlanError } from "./scene-schema.mjs";
 import { findTechnique } from "./techniques.mjs";
+import { heroBackend, heroModels, maxHeroScenes, motionHeroBackend, supportsHeroModel } from "./hero-models.mjs";
 
 const adapters = {
   ffmpeg: {backend: "ffmpeg-filtergraph", geometry: [], tools: ["ffmpeg", "ffprobe"]},
@@ -12,7 +13,7 @@ const mp4 = {
   color: {primaries: "unspecified", transfer: "unspecified", matrix: "unspecified", range: "unspecified"},
 };
 const colorKeys = Object.keys(mp4.color);
-const toolKeys = [...new Set(Object.values(adapters).flatMap(adapter => adapter.tools))];
+const toolKeys = [...new Set(Object.values(adapters).flatMap(adapter => adapter.tools)), "motion"];
 
 export function checkRequirements(requirements) {
   if (requirements === undefined) return;
@@ -53,16 +54,22 @@ function requireTechnique(kind, id, context) {
 export function requireRenderCapabilities(plan, engine, metadata) {
   const adapter = adapters[engine];
   const {backend, tools = {}, output, maxPixels} = plan.requirements ?? {};
-  const eligible = Object.entries(adapters).filter(([, value]) => value.backend === backend).map(([name]) => name);
-  if (backend !== undefined && backend !== adapter.backend) {
-    throw new PlanError("UNSUPPORTED_BACKEND", `${engine} uses ${adapter.backend}, requested ${backend}`, {engine, backend, eligible});
+  const models = heroModels(plan);
+  const hasHeroBackend = models.length > 0 && engine === "hyperframes";
+  const useMotion = hasHeroBackend && backend === motionHeroBackend;
+  const selectedBackend = hasHeroBackend ? useMotion ? motionHeroBackend : heroBackend : adapter.backend;
+  const toolNames = useMotion ? [...adapter.tools, "motion"] : adapter.tools;
+  if (backend !== undefined && backend !== selectedBackend) {
+    const eligible = backend === heroBackend || backend === motionHeroBackend ? (models.length ? ["hyperframes"] : []) :
+      Object.entries(adapters).filter(([, value]) => value.backend === backend).map(([name]) => name);
+    throw new PlanError("UNSUPPORTED_BACKEND", `${engine} uses ${selectedBackend}, requested ${backend}`, {engine, backend, eligible});
   }
   const {width, height} = metadata;
   if (maxPixels !== undefined && width * height > maxPixels) {
     throw new PlanError("RESOURCE_LIMIT", `${width}×${height} exceeds the requested limit of ${maxPixels} pixels`, {engine, width, height, maxPixels});
   }
   for (const name of Object.keys(tools)) {
-    if (!adapter.tools.includes(name)) {
+    if (!toolNames.includes(name)) {
       throw new PlanError("UNSUPPORTED_TOOL", `${engine} does not use ${name}`, {engine, tool: name});
     }
   }
@@ -70,15 +77,22 @@ export function requireRenderCapabilities(plan, engine, metadata) {
     if (scene.technique) requireTechnique("camera", scene.technique, {engine, sceneId: scene.id});
     for (const layer of scene.layers ?? []) {
       if (layer.kind === "model") {
-        throw new PlanError("UNSUPPORTED_GEOMETRY", `${engine} cannot render model layer ${layer.id}. Supply a locally composited image or video instead.`, {
-          engine, backend: adapter.backend, sceneId: scene.id, layerId: layer.id,
-          features: layer.features ?? [], passes: layer.passes ?? ["color"],
-        });
+        if (engine !== "hyperframes" || !supportsHeroModel(layer)) {
+          throw new PlanError("UNSUPPORTED_GEOMETRY", `${layer.id} needs a static, self-contained GLB and a color pass in HyperFrames. Choose HyperFrames or supply a locally composited image or video.`, {
+            engine, backend: selectedBackend, sceneId: scene.id, layerId: layer.id,
+            features: layer.features ?? [], passes: layer.passes ?? ["color"],
+            eligible: supportsHeroModel(layer) ? ["hyperframes"] : [],
+          });
+        }
+        continue;
       }
       for (const effect of layer.effects) {
         requireTechnique("effect", effect.kind, {engine, sceneId: scene.id, effectId: effect.id});
       }
     }
+  }
+  if (models.length > maxHeroScenes || plan.scenes.some(scene => (scene.layers ?? []).filter(layer => layer.kind === "model").length > 1)) {
+    throw new PlanError("RESOURCE_LIMIT", `Hero3D supports up to ${maxHeroScenes} model scenes with one model layer per scene`);
   }
   const profile = engine === "ffmpeg"
     ? {...mp4, audio: plan.music || plan.voiceover ? "aac" : "none"}
@@ -96,5 +110,6 @@ export function requireRenderCapabilities(plan, engine, metadata) {
       }
     }
   }
-  return {engine, backend: adapter.backend, geometry: adapter.geometry, profile, width, height, toolNames: adapter.tools};
+  return {engine, backend: selectedBackend, geometry: hasHeroBackend ? ["static-glb-color"] : adapter.geometry,
+    profile, width, height, toolNames};
 }

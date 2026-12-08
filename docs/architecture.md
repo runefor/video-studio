@@ -15,7 +15,7 @@ Plans with an absent version or `schemaVersion: 0` still work and are read witho
 
 Scene `layers` are optional. An `adjustment` layer contains effects in paint order, above the background and below the copy and logo. Each effect uses its own `kind` to select the parameter schema. Frame windows are scene-local and use an inclusive start and exclusive end, defaulting to `0` and the scene's `frames`. Durations are integer frames at the plan FPS. An edit that shortens the scene past an explicit end frame is rejected.
 
-A `model` layer can describe a local `asset` in GLB or glTF form, required `features` such as `skinning` or `uv-sets`, and output `passes` such as `color`, `alpha` or `depth`. Current prompt adapters reject it before opening the model. To composite rendered 3D today, explicitly reference a local prerender as the scene's image or video. Physical import transforms, recipe and source hashes, and compiler provenance belong to the [asset manifest contract](https://github.com/runefor/video-studio/issues/12).
+A `model` layer can describe a local asset and its required geometry features and output passes. For native 3D in a prompt project, select HyperFrames and use the [Hero3D WebGL2 adapter](#hero3d-in-hyperframes). For FFmpeg, reference a locally rendered image or video as the scene background. Physical import transforms, recipe and source hashes, and compiler provenance belong to the [asset manifest contract](https://github.com/runefor/video-studio/issues/12).
 
 ### Preflight and extensions
 
@@ -46,6 +46,45 @@ To try the executable background tint, add this layer to a v1 scene that has at 
 To contribute a related technique, such as an exposure adjustment, add its stable ID, bounded parameter rules and supported engines to [techniques.mjs](../src/prompt/techniques.mjs). Implement the effect only in the listed adapters, map the same frame window in each implementation, and test both the decoded frames and unsupported-engine rejection. For a camera technique, use `push-in` in [camera.mjs](../src/prompt/camera.mjs) as the starting point.
 
 Use synthetic fixtures with [technique tests](../scripts/techniques.test.mjs) and the [local smoke checks](local-verification.md). Verify the rendered output for each engine you claim to support. Keep the source and attributions for any dependency or vendored asset in [NOTICE.md](../NOTICE.md).
+
+## Hero3D in HyperFrames
+
+Put a self-contained GLB under `public/<slug>/`. Add a model layer to a v1 scene and select the HyperFrames engine. This example turns the model from -25° to 35° over the scene, inclusive of its first and last frames.
+
+```json
+{
+  "id": "hero-main",
+  "kind": "model",
+  "asset": "models/hero.glb",
+  "passes": ["color"],
+  "rotationY": [-25, 35]
+}
+```
+
+`studio preflight <slug> --engine hyperframes --json` identifies the `hero3d-webgl2` backend and validates the model. `studio render <slug> --engine hyperframes` exports H.264 MP4. The current adapter accepts opaque, untextured, static GLB 2.0 with embedded geometry and standard PBR material factors. It centers the model and fits its longest dimension to two scene units. The model budget is 16 MiB, one million accessor elements, 256 nodes and 128 primitives per GLB. A job can prepare up to four model scenes with one model per scene. Unsupported features, glTF sidecars and non-color passes are rejected.
+
+The [frame lifecycle](../src/hero3d/frame-lifecycle.mjs) carries the frame index, rational FPS, viewport, uint32 seed and quality. The authored rotation is a pure function of the scene-local frame. HyperFrames waits for local assets and shader warmup via `buildReady`. Each export seek registers an asynchronous WebGL completion fence with `waitUntil`. Older readiness results cannot authorize capture for a newer frame. Resize invalidates the current frame, and cancellation or device loss releases the adapter's owned resources. The composition performs one staged GLB fetch per model scene during setup and uses no external model dependencies.
+
+Use the HyperFrames preview for model scenes. To change their duration through the CLI, use `edit <slug> <scene> --seconds <seconds> --no-compare`. The existing edit comparison uses the FFmpeg adapter.
+
+Hero3D export uses one HyperFrames worker with strict capture readiness, a 15-minute producer deadline, and a separate staged output. Studio checks the frame count, FPS, dimensions and codec before replacing an existing output. The browser regression covers repeated and backward seeks across a cut with exact pixel hashes on the same browser/backend, plus context loss and the legacy motionmaxxing demo. See [local verification](local-verification.md) for the opt-in command.
+
+### Use Motion Core for Hero3D frame capture
+
+Download `runefor-motion-0.1.0.tgz` from the [private Motion SDK release](https://github.com/runefor/motion/releases/tag/v0.1.0) to `private/.motion-sdk/`, or set `MOTION_SDK_TARBALL` to the local archive path. This adapter uses the system `tar` command to read Motion Core after verifying the release archive's pinned SHA-256. The archive stays outside the tracked Studio tree. It is optional during installation and regular FFmpeg or HyperFrames use.
+
+Set this on a model plan and select the HyperFrames engine.
+
+```json
+"requirements": {
+  "backend": "hero3d-webgl2-motion",
+  "tools": {"motion": "0.1.0"}
+}
+```
+
+Preflight reports the Motion version. The SDK evaluates the rational frame clock and runs prepare, readiness, capture and disposal. Readiness draws the Hero3D canvas and waits for its WebGL fence. Capture copies that frame onto the composition canvas, which HyperFrames uses for the final MP4. The archive is only used to stage the browser module. Playwright and a second Three.js installation are unnecessary for this path.
+
+The shared producer receipts and standalone cross-repository result delivery remain in the [cross-repository integration](https://github.com/runefor/video-studio/issues/11).
 
 ## Add a native project
 
