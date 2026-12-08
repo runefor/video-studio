@@ -30,7 +30,7 @@ test("scan and stage mixed local media without changing originals", {skip: !avai
     ...(!rotation ? ["-metadata:s:v:0", "rotate=90"] : []), path("06-clip.mov")]);
   writeFileSync(path("bad.jpg"), "corrupted");
   writeFileSync(path("notes.txt"), "unrelated");
-  symlinkSync(source, path("loop"), "dir");
+  symlinkSync(source, path("loop"), process.platform === "win32" ? "junction" : "dir");
 
   const {assets, notes} = scanMediaFolder(source);
   assert.deepEqual(assets.map(a => basename(a.source)), [shot, "03-lighter.png", "04-catalogo.png", "05-logo-final.png", "06-clip.mov"]);

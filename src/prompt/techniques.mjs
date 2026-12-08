@@ -1,4 +1,4 @@
-// Only the four camera moves can be applied directly to a scene.
+// Only applicable camera moves can be applied directly to a scene.
 export const techniques = [
   {
     id: "locked", name: "고정 숏", applicable: true,
@@ -27,6 +27,13 @@ export const techniques = [
     useWhen: "진열대, 긴 벽면, 거리 풍경처럼 가로로 이어진 소재를 소개할 때",
     prompt: "진열대 왼쪽에서 출발해 오른쪽 끝까지 훑어줘.",
     keywords: ["오른쪽", "옆으로", "가로로 훑", "파노라마", "진열", "거리 풍경", "pan right", "pan across", "panorama", "shelf"],
+  },
+  {
+    id: "cinematic-drift", name: "완만한 카메라 이동", applicable: true,
+    description: "조금 다가가면서 옆으로 이동하고 끝으로 갈수록 속도를 늦춥니다.",
+    useWhen: "한 숏을 길게 유지하면서 피사체에 시선을 모을 때",
+    prompt: "시선을 한 곳에 모으며 천천히 이동해 줘.",
+    keywords: ["완만한 카메라 이동", "cinematic drift", "gentle drift"],
   },
   {
     id: "match-cut", name: "매치 컷 · 닮은 모양 이어 붙이기", applicable: false,

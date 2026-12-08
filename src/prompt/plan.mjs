@@ -31,7 +31,7 @@ export const validatePlan = (props) => {
     if (scene.image !== undefined && scene.video !== undefined) throw new Error(`${label} can have one background image or video`);
     checkAsset(scene.image, assetRules);
     checkAsset(scene.video, assetRules);
-    const fields = [scene.title, scene.body].filter(key => key !== undefined);
+    const fields = [scene.title, scene.body, ...(scene.narration ?? []), ...(scene.captions ?? []).map(cue => cue.key)].filter(key => key !== undefined);
     const hasModel = scene.layers?.some(layer => layer.kind === "model");
     if (!fields.length && !scene.image && !scene.video && !hasModel && !(props.logo && i === props.scenes.length - 1)) throw new Error(`${label} needs text or media`);
     if (fields.some(k => typeof k !== "string" || !k.trim())) throw new Error(`${label} needs copy.md keys for its text`);
@@ -43,11 +43,24 @@ export const validatePlan = (props) => {
 };
 
 export const validateCopy = (props, copy) => {
-  for (const { title, body } of props.scenes) {
-    for (const [key, limit] of [[title, 96], [body, 220]]) {
+  for (const { title, body, narration, captions } of props.scenes) {
+    const cues = [...(narration ?? []), ...(captions ?? []).map(cue => cue.key)];
+    for (const [key, limit] of [[title, 96], [body, 220], ...cues.map(key => [key, 160])]) {
       if (key === undefined) continue;
       if (!Object.hasOwn(copy, key) || typeof copy[key] !== "string" || !copy[key].trim()) throw new Error(`Missing copy.md key ${key}`);
       if ([...copy[key]].length > limit) throw new Error(`Split copy.md key ${key} across scenes (maximum ${limit} characters)`);
     }
   }
+  if (props.narrationSync !== undefined && props.narrationSync !== narrationFingerprint(props, copy)) {
+    throw new PlanError("STALE_NARRATION", "Narration text or timing changed. Run studio narrate again.");
+  }
 };
+import { createHash } from "node:crypto";
+
+export function narrationFingerprint(plan, copy) {
+  const scenes = plan.scenes.map(({id, frames, narration, captions}) => [
+    id, frames, (narration ?? []).map(key => [key, copy[key]]),
+    (captions ?? []).map(({key, startFrame, endFrame}) => [key, startFrame, endFrame, copy[key]]),
+  ]);
+  return createHash("sha256").update(JSON.stringify([plan.fps, plan.voiceover, scenes])).digest("hex");
+}

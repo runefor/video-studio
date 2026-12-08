@@ -62,12 +62,15 @@ function inspectTool(name) {
 }
 
 export function preflightRender(plan, engine, {metadata, inspectRuntime = false}) {
+  if (!plan.narrationSync && plan.scenes.some(scene => scene.narration?.length)) {
+    throw new PlanError("MISSING_NARRATION", "Run studio narrate to generate the planned voiceover and caption timings.");
+  }
   const {toolNames, ...capabilities} = requireRenderCapabilities(plan, engine, metadata);
   const expectedTools = plan.requirements?.tools ?? {};
   const requiredTools = new Set(inspectRuntime ? toolNames : Object.keys(expectedTools));
   if (engine === "hyperframes") requiredTools.add("hyperframes");
   if (capabilities.backend === motionHeroBackend) requiredTools.add("motion");
-  if (engine === "ffmpeg" && plan.requirements?.output) requiredTools.add("ffprobe");
+  if ((engine === "ffmpeg" && plan.requirements?.output) || plan.narrationSync) requiredTools.add("ffprobe");
   const tools = {};
   for (const name of requiredTools) {
     const version = inspectTool(name);
@@ -100,7 +103,7 @@ export function preflightRender(plan, engine, {metadata, inspectRuntime = false}
 
 function checkFfmpegBuild(plan, profile) {
   const filterNames = [];
-  if (plan.scenes.some(scene => scene.title || scene.body)) filterNames.push("drawtext");
+  if (plan.scenes.some(scene => scene.title || scene.body || scene.captions?.length)) filterNames.push("drawtext");
   if (plan.scenes.some(scene => scene.technique && scene.technique !== "locked")) filterNames.push("perspective");
   if (plan.scenes.some(scene => scene.layers?.some(layer => layer.effects.some(effect => effect.kind === "tint")))) {
     filterNames.push("drawbox");
@@ -117,9 +120,9 @@ function checkFfmpegBuild(plan, profile) {
   }
 }
 
-export function verifyMp4Profile(file, profile) {
+export function verifyMp4Profile(file, profile, {audioSeconds} = {}) {
   const result = probe("ffprobe", ["-v", "error", "-show_entries",
-    "format=format_name:stream=codec_type,codec_name,pix_fmt", "-of", "json", file]);
+    "format=format_name:stream=codec_type,codec_name,pix_fmt,start_time,duration", "-of", "json", file]);
   if (!result) throw new PlanError("OUTPUT_PROFILE_MISMATCH", "Could not read the rendered MP4 profile");
   const {streams = [], format} = JSON.parse(result);
   const video = streams.filter(stream => stream.codec_type === "video");
@@ -129,14 +132,18 @@ export function verifyMp4Profile(file, profile) {
       (profile.audio === "none" ? audio.length !== 0 : audio.length !== 1 || audio[0].codec_name !== profile.audio)) {
     throw new PlanError("OUTPUT_PROFILE_MISMATCH", "Rendered MP4 does not match the declared profile");
   }
+  if (audioSeconds !== undefined && !(Math.abs(Number(audio[0]?.start_time)) < 0.05 &&
+      Math.abs(Number(audio[0]?.duration) - audioSeconds) < 0.1)) {
+    throw new PlanError("INCOMPLETE_RENDER", "The MP4 audio does not cover the expected narration timeline");
+  }
 }
 
-export function verifyHeroExport(file, {width, height, fps, durationInFrames}) {
+export function verifyVideoExport(file, {width, height, fps, durationInFrames}) {
   const result = probe("ffprobe", ["-v", "error", "-count_frames", "-select_streams", "v:0",
     "-show_entries", "stream=codec_name,width,height,r_frame_rate,nb_read_frames", "-of", "json", file], {timeout: 30_000});
   const video = result && JSON.parse(result).streams?.[0];
   if (!video || video.codec_name !== "h264" || video.width !== width || video.height !== height ||
       video.r_frame_rate !== `${fps}/1` || Number(video.nb_read_frames) !== durationInFrames) {
-    throw new PlanError("INCOMPLETE_RENDER", "The staged Hero3D MP4 does not contain the expected decoded frames");
+    throw new PlanError("INCOMPLETE_RENDER", "The staged MP4 does not contain the expected decoded frames");
   }
 }

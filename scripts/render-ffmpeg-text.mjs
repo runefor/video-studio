@@ -42,6 +42,11 @@ function wrap(text, maxEm) {
   });
 }
 
+export function captionLayout(text, w, h) {
+  const size = Math.max(1, Math.round(Math.min(w, h) * 0.042));
+  return {size, text: wrap(text, w * 0.82 / size).join("\n")};
+}
+
 export function sceneTextLayout(scene, copy, style, w, h) {
   const title = scene.title && copy[scene.title], body = scene.body && copy[scene.body];
   if (!title && !body) return [];
