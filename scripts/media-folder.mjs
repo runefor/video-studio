@@ -18,7 +18,7 @@ function run(binary, args) {
   return result.stdout;
 }
 
-function digest(file) {
+export function digest(file) {
   const hash = createHash("sha256"), chunk = Buffer.allocUnsafe(512 * 1024);
   const fd = openSync(file, "r");
   try {

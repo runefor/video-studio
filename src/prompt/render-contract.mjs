@@ -13,6 +13,35 @@ const mp4 = {
   color: {primaries: "unspecified", transfer: "unspecified", matrix: "unspecified", range: "unspecified"},
 };
 const colorKeys = Object.keys(mp4.color);
+// Video Editing intake (editing.external-asset/1, opaque): lossless RGB PNG in MOV, video only.
+export const editingProfile = Object.freeze({
+  kind: "editing-external-asset", container: "mov", codec: "png", pixelFormat: "rgb24",
+  alphaMode: "opaque", bitDepth: 8, audio: "none",
+  color: Object.freeze({primaries: "unspecified", transfer: "unspecified", matrix: "gbr", range: "full"}),
+});
+const editingMaxFrames = 1500;
+
+// Studio never retimes, transcodes or drops audio to fit the hand-off; it refuses before rendering.
+export function requireEditingDelivery(plan, engine, {durationInFrames}) {
+  const refuse = (field, requested, message) => {
+    throw new PlanError("UNSUPPORTED_PROFILE", message, {target: "editing", engine, field, requested});
+  };
+  if (engine !== "ffmpeg") {
+    refuse("engine", engine, `${engine} renders H.264 MP4 only. Editing needs lossless PNG in MOV: deliver with --engine ffmpeg.`);
+  }
+  if (plan.fps !== 25) {
+    refuse("fps", plan.fps, `Shotcut hand-off renders must be 25 fps, this plan is ${plan.fps} fps. Set "fps": 25 in video.json (or make with --fps 25) and retime the scenes; Studio does not retime.`);
+  }
+  const audio = ["music", "voiceover"].filter(role => plan[role]);
+  if (audio.length) {
+    refuse("audio", audio, `editing.external-asset/1 accepts video with no audio streams. Remove ${audio.join(" and ")} from video.json for the hand-off and add sound in the editor; Studio does not drop audio silently.`);
+  }
+  if (durationInFrames > editingMaxFrames) {
+    throw new PlanError("RESOURCE_LIMIT", `Editing accepts up to ${editingMaxFrames} frames per asset (60 s at 25 fps); this plan has ${durationInFrames}. Split it into shorter projects.`, {
+      target: "editing", engine, frames: durationInFrames, maxFrames: editingMaxFrames,
+    });
+  }
+}
 // Raster is the only shading method: each frame is drawn once, without sample accumulation.
 // Both tiers bound browser work with setup/frame deadlines; export adds the producer job deadline.
 export const renderTiers = Object.freeze({
