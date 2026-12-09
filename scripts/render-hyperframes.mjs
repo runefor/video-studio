@@ -13,6 +13,7 @@ import { renderTiers } from "../src/prompt/render-contract.mjs";
 import { heroModels, motionHeroBackend } from "../src/prompt/hero-models.mjs";
 import { loadHeroAsset } from "./hero-assets.mjs";
 import { heroRuntimeFiles, heroScript } from "./hyperframes-hero-assets.mjs";
+import { resolveModelLayer } from "../src/hero3d/scene-presets.mjs";
 
 const colors = {
   cinema: ["#10171c", "#fff4dd", "#a98159"],
@@ -33,7 +34,7 @@ function sources(plan, assetsDir) {
     if (!/^\.[a-z0-9]+$/.test(ext)) throw new Error(`Media needs a filename extension: ${path}`);
     files.set(path, {source: join(assetsDir, path), name: `media-${files.size + 1}${ext}`});
   }
-  for (const layer of heroModels(plan)) {
+  for (const layer of heroModels(plan).filter(layer => layer.asset)) {
     // Every layer is verified, including its own manifest, even when another scene already staged the same GLB.
     const data = loadHeroAsset(layer, assetsDir, plan.slug);
     const key = "model:" + layer.asset;
@@ -74,8 +75,8 @@ function documentFor({plan, copy, files, metadata, quality, useMotion}) {
       const id = `hero-${i}`;
       canvas = `<canvas id="${id}" width="${width}" height="${height}" style="position:absolute;inset:0;width:100%;height:100%"></canvas>`;
       // The verified manifest digest binds compiler and contract versions into the snapshot cache key.
-      heroScenes.push({canvas: id, start: startFrame, frames: count, asset: files.get("model:" + model.asset).name,
-        rotationY: model.rotationY ?? [0, 0], manifestSha256: model.manifest?.sha256});
+      heroScenes.push({canvas: id, start: startFrame, frames: count, ...resolveModelLayer(model),
+        ...(model.asset && {asset: files.get("model:" + model.asset).name, manifestSha256: model.manifest?.sha256})});
     }
     const subtitles = (captions ?? []).map(({key, startFrame: cueStart, endFrame}, j) => {
       const {size, text} = captionLayout(copy[key], width, height);

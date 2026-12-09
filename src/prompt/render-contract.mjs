@@ -124,6 +124,6 @@ export function requireRenderCapabilities(plan, engine, metadata) {
       }
     }
   }
-  return {engine, backend: selectedBackend, geometry: hasHeroBackend ? ["static-glb-color"] : adapter.geometry,
+  return {engine, backend: selectedBackend, geometry: hasHeroBackend ? ["static-glb-color", "procedural-preset"] : adapter.geometry,
     rendering, ...(engine === "hyperframes" && {quality: renderTiers}), profile, width, height, toolNames};
 }
