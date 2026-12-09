@@ -28,7 +28,11 @@ node scripts/studio.mjs choose video-02 B --id "<시안 ID>"
 
 HyperFrames(HTML·GSAP)는 `npm ci`와 로컬 Chrome/Chromium 준비가 필요합니다. 프롬프트 프로젝트는 `render <slug> --engine hyperframes`로 내보냅니다. 예전에 Remotion 엔진을 선택한 프롬프트 프로젝트는 기본 FFmpeg로 실행되며 저장된 장면표는 유지됩니다. [실행 환경과 검증](local-verification.md)
 
-효과음에는 `npm run sfx`를 사용합니다. Shotcut으로 넘길 때는 오디오 트랙을 포함해 25fps로 출력하고, `VIDEO_EDITING_HOME`을 설정한 뒤 `npm run vedit`로 검증합니다. 프로젝트 전체를 재배포할 수 있는 라이선스는 아직 정해지지 않았습니다. [라이선스와 출처](../NOTICE.md)
+효과음은 렌더한 뒤 `node scripts/studio.mjs sound <slug>`로 넣습니다. 장면 전환, 문구와 자막 등장, 마지막 로고를 장면표의 프레임에 맞춰 큐로 만들고, 동봉된 CC0 효과음만 씁니다. 내레이션은 그대로 두고 음악과 효과음을 그 아래로 낮춥니다. 결과는 `out/<slug>/<엔진>-sound.mp4`와 같은 이름의 보고서 폴더입니다. 완성본의 통합 음량이 약 -16 LUFS(±1 LU), 트루 피크가 스테레오와 모노 모두 -4 dBFS 미만이 아니면 저장하지 않고 실패합니다. 음악을 쓰려면 파일을 `public/<slug>/`에 두고 `--music <파일> --music-source "<곡, 작곡가, 링크>" --music-license "<라이선스>"`를 함께 지정합니다. 라이선스를 확인하지 않은 음악은 거부됩니다. `uv sync`를 한 번 실행해 두어야 합니다.
+
+`render`, `preview`, `sound`는 결과 옆에 재현 기록(`*.record.json`)을 남깁니다. `node scripts/studio.mjs verify <slug>`는 장면표, 문구, 소재와 결과 파일을 다시 해시하고 도구 버전을 확인합니다. 바뀐 것이 있으면 `STALE_INPUT`, `OUTPUT_CHANGED`, `TOOL_MISMATCH`로 알려 줍니다. 이 기록은 Video Studio 자체 형식이며 저장소 간 공통 렌더 결과 계약이 아닙니다. [재현 기록](architecture.md#reproduction-records)
+
+Shotcut으로 넘길 때는 오디오 트랙을 포함해 25fps로 출력하고, `VIDEO_EDITING_HOME`을 설정한 뒤 `npm run vedit`로 검증합니다. 프로젝트 전체를 재배포할 수 있는 라이선스는 아직 정해지지 않았습니다. [라이선스와 출처](../NOTICE.md)
 
 ## 한국어 내레이션과 자막
 
