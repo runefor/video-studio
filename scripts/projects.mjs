@@ -1,6 +1,8 @@
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 import { validateCopy, validatePlan } from "../src/prompt/plan.mjs";
+import { migratePlan } from "../src/prompt/scene-schema.mjs";
+import { checkLocalAssets, checkProjectCopyLocation } from "./local-assets.mjs";
 import { stageMedia } from "./media-folder.mjs";
 import { editScene } from "./history.mjs";
 import { formatCopyTable, parseCopyTable } from "../src/shared/copy-table.mjs";
@@ -79,7 +81,7 @@ export function createProject(brief, engine, requestedSlug, media = []) {
         if (body) copy[key + "-body"] = body;
         return {...shot, ...(title !== undefined && {title: key}), ...(body && {body: key + "-body"})};
       });
-      const plan = {...brief, scenes, engine, slug};
+      const plan = migratePlan({...brief, scenes, engine, slug});
       validatePlan(plan);
       validateCopy(plan, copy);
       if (media.length) {
@@ -101,17 +103,14 @@ export function createProject(brief, engine, requestedSlug, media = []) {
 }
 
 export function loadProject(project, plan = readJSON(project.file)) {
+  const metadata = validatePlan(plan);
   if (plan.slug !== project.slug) throw new Error(`video.json slug must match its directory: ${project.slug}`);
-  validatePlan(plan);
   const assetsDir = resolve("public", project.slug);
+  checkProjectCopyLocation(assetsDir);
   const copy = parseCopyTable(readFileSync(join(assetsDir, "copy.md"), "utf8"));
   validateCopy(plan, copy);
-  for (const path of [plan.logo, plan.music, plan.voiceover, ...plan.scenes.flatMap(scene => [scene.image, scene.video])]) {
-    if (path && !statSync(join(assetsDir, path), {throwIfNoEntry: false})?.isFile()) {
-      throw new Error(`Missing media: public/${project.slug}/${path}`);
-    }
-  }
-  return {plan, copy, assetsDir};
+  checkLocalAssets(plan, assetsDir);
+  return {plan, copy, assetsDir, metadata};
 }
 
 export function setSceneTechnique(project, number, technique) {

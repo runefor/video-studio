@@ -1,6 +1,6 @@
-import { techniques } from "./techniques.mjs";
-
-const cameraIds = new Set(techniques.filter(t => t.applicable).map(t => t.id));
+import { discoverTechniques, findTechnique } from "./techniques.mjs";
+import { checkAsset, checkVersionedPlan, PlanError, planVersion } from "./scene-schema.mjs";
+import { checkRequirements } from "./render-contract.mjs";
 
 const dimensions = {
   landscape: { width: 1920, height: 1080 },
@@ -8,32 +8,32 @@ const dimensions = {
   square: { width: 1080, height: 1080 },
 };
 
-const checkAsset = (path) => {
-  if (path === undefined) return;
-  if (typeof path !== "string" || path.includes("\0") || /[:\\]/.test(path) || path.split("/").some(s => !s.trim() || s === "." || s === "..")) {
-    throw new Error(`Expected a relative media path inside public/<slug>, received ${JSON.stringify(path)}`);
-  }
-};
-
 export const validatePlan = (props) => {
-  if (!props || typeof props !== "object") throw new Error("Expected a video plan object");
+  if (!props || typeof props !== "object" || Array.isArray(props)) throw new PlanError("INVALID_PLAN", "Expected a video plan object");
   if (typeof props.slug !== "string" || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(props.slug)) throw new Error("Expected a lowercase project slug such as video-01");
   if (!Object.hasOwn(dimensions, props.format)) throw new Error("Use landscape, portrait or square for format");
   if (!["cinema", "editorial", "bold"].includes(props.style)) throw new Error("Use cinema, editorial or bold for style");
   if (![25, 30].includes(props.fps)) throw new Error("Use 25 or 30 for fps");
   if (!Array.isArray(props.scenes) || !props.scenes.length) throw new Error("Add at least one scene");
-  checkAsset(props.logo);
-  checkAsset(props.music);
-  checkAsset(props.voiceover);
+  const assetRules = {portable: props.schemaVersion === planVersion || process.platform === "win32"};
+  checkAsset(props.logo, assetRules);
+  checkAsset(props.music, assetRules);
+  checkAsset(props.voiceover, assetRules);
+  checkVersionedPlan(props);
+  checkRequirements(props.requirements);
   const keys = props.scenes.flatMap((scene, i) => {
     const label = `Scene ${i + 1}`;
     if (!scene || !Number.isSafeInteger(scene.frames) || scene.frames < 1) throw new Error(`${label} needs a positive whole number of frames`);
-    if (scene.technique !== undefined && !cameraIds.has(scene.technique)) throw new Error(`${label}: use a camera technique from ${[...cameraIds].join(", ")}`);
+    if (scene.technique !== undefined && !findTechnique("camera", scene.technique)) {
+      const cameraIds = discoverTechniques().filter(entry => entry.kind === "camera").map(entry => entry.id);
+      throw new PlanError("UNKNOWN_CAMERA", `${label}: use a camera technique from ${cameraIds.join(", ")}`);
+    }
     if (scene.image !== undefined && scene.video !== undefined) throw new Error(`${label} can have one background image or video`);
-    checkAsset(scene.image);
-    checkAsset(scene.video);
-    const fields = [scene.title, scene.body].filter(key => key !== undefined);
-    if (!fields.length && !scene.image && !scene.video && !(props.logo && i === props.scenes.length - 1)) throw new Error(`${label} needs text or media`);
+    checkAsset(scene.image, assetRules);
+    checkAsset(scene.video, assetRules);
+    const fields = [scene.title, scene.body, ...(scene.narration ?? []), ...(scene.captions ?? []).map(cue => cue.key)].filter(key => key !== undefined);
+    const hasModel = scene.layers?.some(layer => layer.kind === "model");
+    if (!fields.length && !scene.image && !scene.video && !hasModel && !(props.logo && i === props.scenes.length - 1)) throw new Error(`${label} needs text or media`);
     if (fields.some(k => typeof k !== "string" || !k.trim())) throw new Error(`${label} needs copy.md keys for its text`);
     return fields;
   });
@@ -43,11 +43,24 @@ export const validatePlan = (props) => {
 };
 
 export const validateCopy = (props, copy) => {
-  for (const { title, body } of props.scenes) {
-    for (const [key, limit] of [[title, 96], [body, 220]]) {
+  for (const { title, body, narration, captions } of props.scenes) {
+    const cues = [...(narration ?? []), ...(captions ?? []).map(cue => cue.key)];
+    for (const [key, limit] of [[title, 96], [body, 220], ...cues.map(key => [key, 160])]) {
       if (key === undefined) continue;
       if (!Object.hasOwn(copy, key) || typeof copy[key] !== "string" || !copy[key].trim()) throw new Error(`Missing copy.md key ${key}`);
       if ([...copy[key]].length > limit) throw new Error(`Split copy.md key ${key} across scenes (maximum ${limit} characters)`);
     }
   }
+  if (props.narrationSync !== undefined && props.narrationSync !== narrationFingerprint(props, copy)) {
+    throw new PlanError("STALE_NARRATION", "Narration text or timing changed. Run studio narrate again.");
+  }
 };
+import { createHash } from "node:crypto";
+
+export function narrationFingerprint(plan, copy) {
+  const scenes = plan.scenes.map(({id, frames, narration, captions}) => [
+    id, frames, (narration ?? []).map(key => [key, copy[key]]),
+    (captions ?? []).map(({key, startFrame, endFrame}) => [key, startFrame, endFrame, copy[key]]),
+  ]);
+  return createHash("sha256").update(JSON.stringify([plan.fps, plan.voiceover, scenes])).digest("hex");
+}

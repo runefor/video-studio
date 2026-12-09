@@ -27,3 +27,29 @@ node scripts/studio.mjs choose video-02 B --id "<시안 ID>"
 HyperFrames(HTML·GSAP)는 `npm ci`와 로컬 Chrome/Chromium 준비가 필요합니다. 프롬프트 프로젝트는 `render <slug> --engine hyperframes`로 내보냅니다. 예전에 Remotion 엔진을 선택한 프롬프트 프로젝트는 기본 FFmpeg로 실행되며 저장된 장면표는 유지됩니다. [실행 환경과 검증](local-verification.md)
 
 효과음에는 `npm run sfx`를 사용합니다. Shotcut으로 넘길 때는 오디오 트랙을 포함해 25fps로 출력하고, `VIDEO_EDITING_HOME`을 설정한 뒤 `npm run vedit`로 검증합니다. 프로젝트 전체를 재배포할 수 있는 라이선스는 아직 정해지지 않았습니다. [라이선스와 출처](../NOTICE.md)
+
+## 한국어 내레이션과 자막
+
+장면별 원고를 로컬 `public/<slug>/copy.md`에 입력하고 `private/<slug>/video.json`의 각 장면에서 원고 키를 순서대로 참조합니다.
+
+```json
+{
+  "id": "scene-1",
+  "kind": "card",
+  "frames": 150,
+  "technique": "cinematic-drift",
+  "narration": ["scene-1-line-1", "scene-1-line-2"]
+}
+```
+
+Windows에서 Microsoft Heami Desktop 한국어 음성과 FFmpeg를 설치한 뒤 아래처럼 실행합니다.
+
+```sh
+npm run studio -- narrate video-01
+npm run studio -- preview video-01
+npm run studio -- render video-01
+```
+
+음성을 합성한 실제 길이로 자막의 시작·끝 프레임을 정합니다. 장면이 짧으면 해당 장면의 `frames`를 늘리고 다시 합성합니다. 생성 후 원고, 장면 순서, 길이 또는 FPS를 바꾸면 합성을 다시 실행합니다. 녹음해 둔 음성은 `voiceover`에 연결하고 장면마다 `captions`에 `key`, `startFrame`, `endFrame`을 넣을 수 있습니다. FFmpeg 완성본은 `out/<slug>/ffmpeg.mp4`에 저장됩니다.
+
+같은 장면표를 HyperFrames에서 내보내려면 `node scripts/studio.mjs render video-01 --engine hyperframes`를 실행합니다. HyperFrames가 FFmpeg를 찾지 못하면 `HYPERFRAMES_FFMPEG_PATH`와 `HYPERFRAMES_FFPROBE_PATH`에 각 실행 파일의 절대 경로를 지정합니다.

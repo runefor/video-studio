@@ -1,4 +1,4 @@
-// Only the four camera moves can be applied directly to a scene.
+// Only applicable camera moves can be applied directly to a scene.
 export const techniques = [
   {
     id: "locked", name: "고정 숏", applicable: true,
@@ -29,6 +29,13 @@ export const techniques = [
     keywords: ["오른쪽", "옆으로", "가로로 훑", "파노라마", "진열", "거리 풍경", "pan right", "pan across", "panorama", "shelf"],
   },
   {
+    id: "cinematic-drift", name: "완만한 카메라 이동", applicable: true,
+    description: "조금 다가가면서 옆으로 이동하고 끝으로 갈수록 속도를 늦춥니다.",
+    useWhen: "한 숏을 길게 유지하면서 피사체에 시선을 모을 때",
+    prompt: "시선을 한 곳에 모으며 천천히 이동해 줘.",
+    keywords: ["완만한 카메라 이동", "cinematic drift", "gentle drift"],
+  },
+  {
     id: "match-cut", name: "매치 컷 · 닮은 모양 이어 붙이기", applicable: false,
     description: "앞 컷의 형태나 구도와 닮은 요소를 다음 컷의 같은 위치에 맞추고 바로 전환합니다.",
     useWhen: "서로 다른 장소나 시간을 하나의 시각적 아이디어로 연결할 때",
@@ -57,6 +64,33 @@ export const techniques = [
     keywords: ["l컷", "엘컷", "이전 소리", "소리를 남", "목소리는 계속", "반응", "여운", "reaction", "audio carries", "audio overlap"],
   },
 ];
+
+// Editing advice stays in the guide. Only techniques with a render contract
+// belong here. Parameters and support are discoverable by both tools and users.
+const renderTechniques = [
+  ...techniques.filter(item => item.applicable).map(({id, name}) => ({
+    id, name, kind: "camera", engines: ["ffmpeg", "hyperframes"], parameters: {},
+  })),
+  {
+    id: "tint",
+    name: "Background color tint",
+    kind: "effect",
+    engines: ["ffmpeg"],
+    parameters: {
+      color: {type: "hex-rgb", required: true},
+      opacity: {type: "number", min: 0, max: 1, required: true},
+    },
+  },
+];
+
+export function discoverTechniques(engine) {
+  return structuredClone(renderTechniques.filter(item => !engine || item.engines.includes(engine)));
+}
+
+export function findTechnique(kind, id) {
+  const entry = renderTechniques.find(item => item.kind === kind && item.id === id);
+  return entry && structuredClone(entry);
+}
 
 const normalize = value => value.toLowerCase().normalize("NFKC").replace(/[-_\s]+/g, " ").trim();
 function matches(text, phrase) {
