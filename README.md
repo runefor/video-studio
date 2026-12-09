@@ -2,7 +2,7 @@
 
 Turn a short brief into a storyboard and export it as an MP4. Video Studio renders locally with FFmpeg by default and also supports editable HyperFrames timelines.
 
-[한국어 사용 가이드](docs/guide.ko.md) · [Platform and engine verification](docs/local-verification.md) · [Architecture and extensions](docs/architecture.md)
+[한국어 사용 가이드](docs/guide.ko.md) · [Platform and engine verification](docs/local-verification.md) · [Architecture and extensions](docs/architecture.md) · [Changelog and migration](CHANGELOG.md)
 
 ## Quickstart
 
