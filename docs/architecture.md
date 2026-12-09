@@ -19,11 +19,11 @@ Plans with an absent version or `schemaVersion: 0` still work and are read witho
 
 `scene.captions` also accepts manually measured `{key, startFrame, endFrame}` windows for an existing `voiceover`. Windows are ordered, non-overlapping, and use an inclusive start and exclusive end. Generated plans bind the audio to the copy, FPS, scene order and durations with `narrationSync`. Changing that timing or text requires generating the audio again. Camera edits preserve the alignment.
 
-The `cinematic-drift` camera technique uses a small push-in and horizontal offset with cubic ease-out. Both adapters sample it on the scene clock. In HyperFrames, a scene with only a Hero3D model applies the framing to the rendered canvas. FFmpeg and HyperFrames consume the same caption windows when producing an MP4.
+The `cinematic-drift` camera technique uses a small push-in and horizontal offset with cubic ease-out. Both adapters sample it on the scene clock. In HyperFrames, a scene with only a Hero3D model applies the framing to the rendered canvas. These scene `technique` moves are 2D. They pan and zoom the composed frame (`kind: "camera"`, `space: "frame"` in the registry). A model layer's `camera` is a [spatial track](#scene-presets-and-spatial-cameras) that moves a perspective camera through the 3D scene (`kind: "camera-3d"`, `space: "world"`), so parallax, occlusion and focus change. A scene can use both. FFmpeg and HyperFrames consume the same caption windows when producing an MP4.
 
 Scene `layers` are optional. An `adjustment` layer contains effects in paint order, above the background and below the copy and logo. Each effect uses its own `kind` to select the parameter schema. Frame windows are scene-local and use an inclusive start and exclusive end, defaulting to `0` and the scene's `frames`. Durations are integer frames at the plan FPS. An edit that shortens the scene past an explicit end frame is rejected.
 
-A `model` layer can describe a local asset and its required geometry features and output passes. For native 3D in a prompt project, select HyperFrames and use the [Hero3D WebGL2 adapter](#hero3d-in-hyperframes). For FFmpeg, reference a locally rendered image or video as the scene background. Physical import transforms belong to the scene. Source hashes, compiler versions and provenance come from a [pinned bundle manifest](#externally-compiled-models).
+A `model` layer can describe a local asset or a procedural scene preset, along with its required geometry features and output passes. For native 3D in a prompt project, select HyperFrames and use the [Hero3D WebGL2 adapter](#hero3d-in-hyperframes). For FFmpeg, reference a locally rendered image or video as the scene background. Physical import transforms belong to the scene: the layer's `transform` selects the [import transform policy](#import-transform-policy). Source hashes, compiler versions and provenance come from a [pinned bundle manifest](#externally-compiled-models).
 
 ### Preflight and extensions
 
@@ -31,7 +31,7 @@ A `model` layer can describe a local asset and its required geometry features an
 
 ### Technique discovery and A/B selection
 
-`guide` builds its catalogue from the same registry. Each executable card shows its category (camera, lighting, material, VFX or 3D), parameter rules, supported engines, provenance, render cost and an `apply` example. Missing parameters take the rule's `example` or `default`, a mid-range number or a neutral colour. Every FFmpeg-executable entry also gets a local synthetic clip; effects start 0.6 seconds in so the clip shows the frame before and after. An entry can declare `category` and `provenance`; without them the guide uses `camera` or `vfx` and the in-repository implementation. The Hero3D model layer is listed as the 3D card. No material technique is executable yet.
+`guide` builds its catalogue from the same registry. Each executable card shows its category (camera, lighting, material, VFX or 3D), parameter rules, supported engines, provenance, render cost and an `apply` example. Missing parameters take the rule's `example` or `default`, a mid-range number or a neutral colour. Every FFmpeg-executable entry also gets a local synthetic clip; effects start 0.6 seconds in so the clip shows the frame before and after. An entry can declare `category` and `provenance`; without them the guide uses `camera` or `vfx` and the in-repository implementation. The Hero3D model layer is listed as the 3D card. Scene presets and spatial camera tracks are also 3D cards, with a model-layer snippet instead of an `apply` command. No material technique is executable yet.
 
 `apply <slug> <scene> <effect>` keeps one slot per effect kind in a `<scene-id>-fx` adjustment layer, so applying it again replaces that slot and keeps unspecified parameters. `--from` and `--to` are scene-local seconds rounded to frames. `compare --scene <n> --technique <id>` renders A (current plan) and B (that single change) from the start of the changed interval with the full export's audio at that point. The choice manifest records the change. Its keys hash the plan (including the seed), the copy, media metadata and a renderer fingerprint of the FFmpeg version output, the adapter sources and `VIDEO_STUDIO_FONT`. A mismatch blocks `choose`. Guide clips use the same fingerprint as their cache key. `undo` reverts an `apply` or a choice.
 
@@ -75,7 +75,100 @@ Put a self-contained GLB under `public/<slug>/`. Add a model layer to a v1 scene
 }
 ```
 
-`studio preflight <slug> --engine hyperframes --json` identifies the `hero3d-webgl2` backend and validates the model. `studio render <slug> --engine hyperframes` exports H.264 MP4. The current adapter accepts opaque, untextured, static GLB 2.0 with embedded geometry and standard PBR material factors. It centers the model and fits its longest dimension to two scene units. The model budget is 16 MiB, one million accessor elements, 256 nodes and 128 primitives per GLB. A job can prepare up to four model scenes with one model per scene. Unsupported features, glTF sidecars and non-color passes are rejected.
+`studio preflight <slug> --engine hyperframes --json` identifies the `hero3d-webgl2` backend and validates the model. `studio render <slug> --engine hyperframes` exports H.264 MP4. The model budget is 16 MiB, one million accessor elements, 256 nodes and 128 primitives per GLB. A job can prepare up to four model scenes with one model per scene. Unsupported features, glTF sidecars and non-color passes are rejected.
+
+### Supported glTF subset
+
+The adapter reads static, opaque GLB 2.0 with one embedded buffer through the ordinary three.js glTF loader. Each primitive must be a triangle list with exactly `POSITION` and `NORMAL`. Authored normals are used as written, so split normals keep hard edges and smooth groups stay smooth. Several material slots become several primitives, each with its own `pbrMetallicRoughness` base color, metallic and roughness factors and an optional emissive factor.
+
+The following fail with `UNSUPPORTED_MODEL` before capture instead of rendering differently: images and textures (and with them texture color spaces, normal maps and UV seams), `TEXCOORD_n`, `TANGENT`, `COLOR_n` and any other attribute, missing normals, non-triangle modes, `BLEND` or `MASK` alpha, skins, morph targets, animations, any `extensions` and external URIs. Render textured or skinned assets to a local image or video, or use the asset manifest path in [#12](https://github.com/runefor/video-studio/issues/12) once it exists.
+
+### Import transform policy
+
+`transform` is explicit on GLB layers.
+
+| `transform` | Behavior | Use it for |
+| --- | --- | --- |
+| `fit` (default) | Scales the longest side of the bounding box to 2 units and moves its center to the origin. This is the original Hero3D behavior. | one hero object framed by the default camera |
+| `physical` | Keeps the asset's metres, origin and +Y-up orientation unchanged. | environments, sets and assets placed against a camera track |
+
+Presets are authored in metres with the floor or rig center at the origin, so they take no import transform. The policy is implemented once as `placeModel(model, fit)` in the vendored [hero3d runtime](../.agents/skills/motionmaxxing/runtime/hero3d/hero3d.js), where `fit` is `2` or `false`.
+
+### Scene presets and spatial cameras
+
+A model layer can use a procedural `preset` instead of an `asset`. Presets build original geometry from the plan `seed` with the page's single Three.js instance. The same seed gives the same scene, and a new seed rearranges it. The schema validates every layer field, and `studio techniques --engine hyperframes` lists them.
+
+| Preset | Scene | Default camera, lighting, material |
+| --- | --- | --- |
+| `mechanical-hero` | Three meshing gears with axles on a back plate. Tooth counts and layout come from the seed, and the gears turn at their exact ratios. | `orbit`, `low-key`, `chrome` |
+| `product-reveal` | A lathed bottle with a chrome cap on a turntable pedestal, foreground stones, a ground shadow and a moving light sweep. | `dolly`, `studio`, `brandPlastic` `#d9622b` |
+| `architecture` | An open pavilion in metres with a plinth, steps, a seeded column count, a roof and a back wall with an opening. | `crane`, `daylight`, `satin` `#d7d2c8` |
+
+```json
+{
+  "id": "set-1",
+  "kind": "model",
+  "preset": "product-reveal",
+  "material": "satin",
+  "color": "#3a6ea5",
+  "lighting": "studio",
+  "camera": {"track": "rack-focus", "target": [0, 1.3, 0], "radius": 8, "height": 0.3, "fromFocus": 5, "toFocus": 8}
+}
+```
+
+`lighting` is `studio`, `low-key` or `daylight` and also applies to GLB layers. `material` is a hero3d recipe (`chrome`, `satin`, `brandPlastic`, `iridescent` or `glass`) with an optional `color`. `camera.track` selects one of the following tracks. Each pose is a pure function of the scene-local frame, eased with `smooth` (default) or `linear` and clamped to the first and last frame. Unset parameters use the defaults that `studio techniques` lists. Azimuth `0` places the camera on +Z, and heights are relative to `target`.
+
+| Track | Movement | Parameters |
+| --- | --- | --- |
+| `orbit` | Around `target` at a fixed radius and height | `radius`, `height`, `fromAzimuth`, `toAzimuth` |
+| `dolly` | Along a line toward `target` | `azimuth`, `height`, `fromDistance`, `toDistance` |
+| `crane` | Vertically while aimed at `target` | `azimuth`, `radius`, `fromHeight`, `toHeight` |
+| `rack-focus` | None. The depth-of-field focus distance moves. | `azimuth`, `radius`, `height`, `fromFocus`, `toFocus`, `aperture`, `maxBlur` |
+
+All tracks also take `target`, `fov` and `ease`. `rotationY` still turns the layer's `hero` object.
+
+#### Measured budget
+
+[Preset tests](../scripts/scene-presets.test.mjs) keep every preset at or below 20,000 scene triangles and 24 meshes for any seed. The following were measured on Windows 11 Pro build 26300 with an AMD Ryzen 5 7500F, 32 GB RAM and an NVIDIA GeForce RTX 5060 Ti (ANGLE Direct3D 11), Chrome 158.0.8127.108, Node.js 26.12.1, HyperFrames 0.9.106 and FFmpeg 8.1.1, at 1920×1080, 25 fps, export quality and seed 7.
+
+| Scene (camera) | Scene triangles, seeds 0–63 | Meshes | WebGL draw calls per frame | Triangles drawn per frame | Seek to ready, median / max |
+| --- | --- | --- | --- | --- | --- |
+| `mechanical-hero` (orbit) | 9,652–12,840 | 7 | 7 | 9,844 | 1.4 / 45.1 ms (first seek) |
+| `product-reveal` (dolly) | 2,928 | 6 | 60–62 | 19,452 | 4.0 / 5.8 ms |
+| `architecture` (crane) | 180–228 | 15–19 | 31 | 362 | 1.3 / 2.6 ms |
+| `product-reveal` (rack-focus) | 2,928 | 6 | 75–77 | 25,312 | 4.7 / 6.7 ms |
+
+Draw calls and drawn triangles count every WebGL draw in a seek, including the shadow map, the per-frame light-sweep environment bake and post-processing. They were recorded by wrapping the WebGL2 draw functions in the generated composition. The four 60-frame scenes rendered through `studio render` in 30.3 s, with 28.2 s of capture (about 118 ms per frame, mostly HyperFrames screenshot capture and encoding). The two 60-frame Blender fixture scenes below rendered in 24.3 s. These figures describe this machine. Measure again on other hardware.
+
+#### Keyframe contact sheets
+
+Generate review sheets locally after a render. They stay in the ignored `out/` directory.
+
+```sh
+ffmpeg -v error -i out/scene-01/hyperframes.mp4 \
+  -vf "select='not(mod(n\,30))',scale=640:-1,tile=4x2" -frames:v 1 -fps_mode passthrough out/scene-01/contact-sheet.png
+```
+
+#### Blender fixture
+
+[`fixture-01.py`](../scripts/blender/fixture-01.py) generates a neutral GLB from code with seed `1`. It is pinned to Blender 5.2 and exits on any other version. One mesh with three material slots contains a 4 × 4 m floor tile, a flat-shaded hexagonal column, a smooth cylinder with hard cap edges and a smooth sphere. The export contains normals but no UVs, tangents or vertex colors.
+
+```sh
+blender --background --factory-startup --python scripts/blender/fixture-01.py -- public/scene-02/fixture-01.glb
+```
+
+Blender 5.2.3 LTS with glTF I/O 5.2.41 produced an identical file on repeated runs (SHA-256 `a009b30a10d530b3bc4b3e0dce72340556ce702b215fde5498b6420b463be534`). Use it with `"transform": "physical"` and a camera track to check scale, origin and hard edges, and with `fit` to check single-object framing. Keep the GLB local like other project media.
+
+#### Add a scene preset or camera track
+
+1. Add an entry to `scenePresets` in [scene-presets.mjs](../src/hero3d/scene-presets.mjs). Give it a `name`, a default `camera`, `lighting` and `material`, and optional hero3d `options` such as a shadow `ground`.
+2. Write `layout(random)` so it returns plain data derived only from the seeded `random`. Do not use `Math.random`, clocks or network access.
+3. Write `build(THREE, layout, material, scene)` with the `THREE` it receives and `material(name, color)`, which returns a hero3d recipe. Work in metres with +Y up. Return `{hero, ...parts}`. The `hero` group receives `rotationY`.
+4. For motion, add `animate(layout, seconds, progress)` and return absolute object transforms or hero3d state such as `sweep`. Never accumulate state between frames.
+5. Run `npm run verify`. The preset tests check every preset for seed determinism, seed variation, the triangle and mesh budget, and repeated or reordered frames. Add a test for any geometric rule your layout relies on, as the gear clearance test does.
+6. Add the layer to a draft plan, render it with HyperFrames, make a contact sheet and look at the frames.
+
+For a camera track, add bounded parameters with defaults to `cameraTracks` and a case to `trackPose`. The tests check every track for purity, clamping and finite poses. Add path assertions for the new move. The schema, registry and adapter all read the same tables.
 
 The [frame lifecycle](../src/hero3d/frame-lifecycle.mjs) carries the frame index, rational FPS, viewport, uint32 seed and quality. The authored rotation is a pure function of the scene-local frame. HyperFrames waits for local assets and shader warmup via `buildReady`. Each export seek registers an asynchronous WebGL completion fence with `waitUntil`. Older readiness results cannot authorize capture for a newer frame. Resize invalidates the current frame, and cancellation or device loss releases the adapter's owned resources. The composition performs one staged GLB fetch per model scene during setup and uses no external model dependencies.
 

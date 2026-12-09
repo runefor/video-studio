@@ -1,4 +1,5 @@
 import { findTechnique } from "./techniques.mjs";
+import { cameraTracks, presetParameters, scenePresets } from "../hero3d/scene-presets.mjs";
 
 export const planVersion = 1;
 
@@ -71,15 +72,56 @@ function checkEffect(effect, ids, frames, label) {
       start < 0 || end <= start || end > frames) {
     throw new PlanError("INVALID_TIMING", `${label} needs 0 <= startFrame < endFrame <= ${frames}`);
   }
-  checkShape(effect.parameters, Object.keys(entry.parameters), `${label}.parameters`);
-  for (const [name, rule] of Object.entries(entry.parameters)) {
-    const value = effect.parameters[name];
+  checkParameters(effect.parameters, entry.parameters, `${label}.parameters`);
+}
+
+function checkParameters(values, rules, label) {
+  checkShape(values, Object.keys(rules), label);
+  const inRange = (value, rule) => Number.isFinite(value) && value >= rule.min && value <= rule.max;
+  for (const [name, rule] of Object.entries(rules)) {
+    const value = values[name];
     if (value === undefined && !rule.required) continue;
-    const valid = rule.type === "hex-rgb"
-      ? typeof value === "string" && /^#[0-9a-f]{6}$/i.test(value)
-      : Number.isFinite(value) && value >= rule.min && value <= rule.max;
-    if (!valid) throw new PlanError("INVALID_PARAMETER", `Invalid ${label}.parameters.${name}`);
+    const valid = rule.type === "hex-rgb" ? typeof value === "string" && /^#[0-9a-f]{6}$/i.test(value)
+      : rule.type === "enum" ? rule.values.includes(value)
+        : rule.type === "vec3" ? Array.isArray(value) && value.length === 3 && value.every(item => inRange(item, rule))
+          : inRange(value, rule);
+    if (!valid) throw new PlanError("INVALID_PARAMETER", `Invalid ${label}.${name}`);
   }
+}
+
+const modelFields = ["id", "kind", "asset", "manifest", "preset", "transform", "features", "passes", "rotationY", "camera", "lighting", "material", "color"];
+
+// One model layer is either a local GLB (asset + import transform) or a
+// procedural preset. Camera, lighting and preset fields are bounded data.
+function checkModel(layer, label) {
+  if ((layer.asset === undefined) === (layer.preset === undefined)) {
+    throw new PlanError("INVALID_PLAN", `${label} needs either a local asset or a scene preset`);
+  }
+  if (layer.asset !== undefined) {
+    checkAsset(layer.asset);
+    if (layer.manifest !== undefined) {
+      checkShape(layer.manifest, ["path", "sha256"], `${label}.manifest`);
+      checkAsset(layer.manifest.path);
+      if (!/\.json$/i.test(layer.manifest.path) || !/^[a-f0-9]{64}$/.test(layer.manifest.sha256)) {
+        throw new PlanError("INVALID_PLAN", `${label}.manifest needs a local .json path and its lowercase SHA-256`);
+      }
+    }
+    if (!/\.(?:glb|gltf)$/i.test(layer.asset) || layer.material !== undefined || layer.color !== undefined ||
+        (layer.transform !== undefined && !["fit", "physical"].includes(layer.transform))) {
+      throw new PlanError("INVALID_PLAN", `${label} needs a local GLB/glTF asset, a fit or physical transform and no preset material`);
+    }
+  } else if (!Object.hasOwn(scenePresets, layer.preset) || layer.transform !== undefined || layer.manifest !== undefined) {
+    throw new PlanError("UNKNOWN_PRESET", `${label} needs a scene preset from ${Object.keys(scenePresets).join(", ")} and no import transform or manifest`);
+  }
+  const {lighting, material, color} = layer;
+  checkParameters(Object.fromEntries(Object.entries({lighting, material, color}).filter(([, value]) => value !== undefined)),
+    presetParameters, label);
+  if (layer.camera === undefined) return;
+  if (!Object.hasOwn(cameraTracks, layer.camera?.track)) {
+    throw new PlanError("UNKNOWN_CAMERA", `${label}.camera needs a track from ${Object.keys(cameraTracks).join(", ")}`);
+  }
+  const {track, ...parameters} = layer.camera;
+  checkParameters(parameters, cameraTracks[track].parameters, `${label}.camera`);
 }
 
 function checkLayer(layer, ids, frames, label) {
@@ -91,20 +133,12 @@ function checkLayer(layer, ids, frames, label) {
       layer.effects.forEach((effect, i) => checkEffect(effect, ids, frames, `${label} effect ${i + 1}`));
       break;
     case "model":
-      checkShape(layer, ["id", "kind", "asset", "manifest", "features", "passes", "rotationY"], label);
+      checkShape(layer, modelFields, label);
       claimId(layer.id, ids, label);
-      checkAsset(layer.asset);
-      if (layer.manifest !== undefined) {
-        checkShape(layer.manifest, ["path", "sha256"], `${label}.manifest`);
-        checkAsset(layer.manifest.path);
-        if (!/\.json$/i.test(layer.manifest.path) || !/^[a-f0-9]{64}$/.test(layer.manifest.sha256)) {
-          throw new PlanError("INVALID_PLAN", `${label}.manifest needs a local .json path and its lowercase SHA-256`);
-        }
-      }
-      if (!/\.(?:glb|gltf)$/i.test(layer.asset) ||
-          (layer.features !== undefined && (!Array.isArray(layer.features) || layer.features.some(feature => !geometryFeatures.includes(feature)))) ||
+      checkModel(layer, label);
+      if ((layer.features !== undefined && (!Array.isArray(layer.features) || layer.features.some(feature => !geometryFeatures.includes(feature)))) ||
           (layer.passes !== undefined && (!Array.isArray(layer.passes) || layer.passes.some(pass => !["color", "alpha", "depth"].includes(pass))))) {
-        throw new PlanError("INVALID_PLAN", `${label} needs a local GLB/glTF asset and recognized geometry features and passes`);
+        throw new PlanError("INVALID_PLAN", `${label} needs recognized geometry features and passes`);
       }
       if (layer.rotationY !== undefined && (!Array.isArray(layer.rotationY) || layer.rotationY.length !== 2 ||
           layer.rotationY.some(value => !Number.isFinite(value) || Math.abs(value) > 360))) {

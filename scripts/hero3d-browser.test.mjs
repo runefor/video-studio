@@ -60,12 +60,16 @@ async function verifyHero(t, useMotion) {
   const planFile = join(cwd, "private", slug, "video.json");
   const plan = JSON.parse(await readFile(planFile, "utf8"));
   if (useMotion) plan.requirements = {backend: "hero3d-webgl2-motion", tools: {motion: "0.1.0"}};
-  // The first shot references the GLB through its pinned bundle manifest; the second uses the plain path.
+  // The first shot references the GLB through its pinned bundle manifest, the second uses the plain path
+  // and the third is a procedural preset with a spatial camera track.
   const manifest = heroManifest(heroGlb());
   const pinned = {path: "prop/manifest.json", sha256: createHash("sha256").update(manifest).digest("hex")};
-  plan.scenes = [[-35, 48], [160, 96]].map((rotationY, i) => ({
-    id: `scene-${i + 1}`, kind: "card", frames: 6,
-    layers: [{id: `hero-${i + 1}`, kind: "model", asset: "prop/asset.glb", rotationY, ...(i === 0 && {manifest: pinned})}],
+  plan.scenes = [
+    {asset: "prop/asset.glb", rotationY: [-35, 48], manifest: pinned},
+    {asset: "prop/asset.glb", rotationY: [160, 96]},
+    {preset: "product-reveal", rotationY: [0, 40]},
+  ].map((layer, i) => ({
+    id: `scene-${i + 1}`, kind: "card", frames: 6, layers: [{id: `hero-${i + 1}`, kind: "model", ...layer}],
   }));
   const asset = join(cwd, "public", slug, "prop", "asset.glb");
   await mkdir(join(cwd, "public", slug, "prop"));
@@ -81,14 +85,15 @@ async function verifyHero(t, useMotion) {
   const {stdout: decoded} = await exec("ffmpeg", ["-v", "error", "-i", movie, "-vf", "scale=96:96",
     "-pix_fmt", "rgb24", "-f", "rawvideo", "pipe:1"], {encoding: "buffer"});
   const frameSize = 96 * 96 * 3;
-  assert.equal(decoded.length, 12 * frameSize);
-  for (const index of [0, 5, 6, 11]) {
+  assert.equal(decoded.length, 18 * frameSize);
+  for (const index of [0, 5, 6, 11, 12, 17]) {
     const frame = decoded.subarray(index * frameSize, (index + 1) * frameSize);
     let colored = 0;
     for (let i = 0; i < frame.length; i += 3) if (frame[i] > frame[i + 2] + 12) colored++;
     assert.ok(colored > 20, `Frame ${index} has a visible PBR model in the exported MP4`);
   }
   assert.notDeepEqual(decoded.subarray(0, frameSize), decoded.subarray(6 * frameSize, 7 * frameSize));
+  assert.notDeepEqual(decoded.subarray(6 * frameSize, 7 * frameSize), decoded.subarray(12 * frameSize, 13 * frameSize));
   const original = await readFile(movie);
   await rm(asset);
   await assert.rejects(run("render", slug), /MISSING_ASSET/);
@@ -102,15 +107,16 @@ async function verifyHero(t, useMotion) {
   t.after(() => chrome.close());
   const page = await chrome.newPage();
   await page.goto(origin + "/generated/index.html", {timeout: 7000});
+  const seeks = [0, 5, 6, 11, 12, 17, 5, 0, 17, 12, 11, 6];
   const result = await page.eval(`(async () => {
     await window.__hf.buildReady.studioHero3d;
     const frames = [];
-    for (const index of [0, 5, 6, 11, 5, 0, 11, 6]) {
+    for (const index of ${JSON.stringify(seeks)}) {
       const waits = [];
       window.dispatchEvent(new CustomEvent("hf-seek", {detail: {time: index / 25, waitUntil: p => waits.push(p)}}));
       if (waits.length !== 1) throw Error("Missing frame readiness");
       await Promise.all(waits);
-      const canvas = document.querySelector("#hero-" + (index < 6 ? 0 : 1));
+      const canvas = document.querySelector("#hero-" + Math.floor(index / 6));
       const buffer = await (await fetch(canvas.toDataURL())).arrayBuffer();
       frames.push(Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", buffer))).join(","));
     }
@@ -133,9 +139,9 @@ async function verifyHero(t, useMotion) {
     window.dispatchEvent(new Event("pagehide"));
     return {frames, disposed: gl.isContextLost() && other.isContextLost(), failed};
   })()`);
-  const [first, beforeCut, afterCut, last, beforeAgain, firstAgain, lastAgain, afterAgain] = result.frames;
-  assert.equal(new Set([first, beforeCut, afterCut, last]).size, 4);
-  assert.deepEqual([beforeAgain, firstAgain, lastAgain, afterAgain], [beforeCut, first, last, afterCut]);
+  const firstPass = Object.fromEntries(seeks.slice(0, 6).map((index, i) => [index, result.frames[i]]));
+  assert.equal(new Set(Object.values(firstPass)).size, 6);
+  assert.deepEqual(result.frames.slice(6), seeks.slice(6).map(index => firstPass[index]));
   if (useMotion) {
     assert.equal(result.painted, true);
     return;

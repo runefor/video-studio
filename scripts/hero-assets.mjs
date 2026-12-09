@@ -80,6 +80,14 @@ export function loadHeroAsset(layer, assetsDir, slug) {
       hasExternalResource(model)) {
     throw new PlanError("UNSUPPORTED_MODEL", `Model ${layer.id} must use static opaque geometry, embedded buffers and untextured PBR materials`);
   }
+  // Authored normals carry hard edges. UVs, tangents and vertex colors would be
+  // ignored without textures, so they fail here instead of rendering differently.
+  for (const primitive of model.meshes.flatMap(mesh => mesh.primitives)) {
+    const names = Object.keys(primitive.attributes);
+    if ((primitive.mode ?? 4) !== 4 || names.length !== 2 || !names.includes("POSITION") || !names.includes("NORMAL")) {
+      throw new PlanError("UNSUPPORTED_MODEL", `Model ${layer.id} primitives must be triangles with only POSITION and NORMAL attributes, found ${names.join(", ")}`);
+    }
+  }
   return data;
 }
 

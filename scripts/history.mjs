@@ -17,7 +17,7 @@ export function exampleParameters(entry) {
 }
 
 export const describeParameters = entry => Object.entries(entry.parameters).map(([name, rule]) =>
-  `${name}=${rule.type === "hex-rgb" ? "#rrggbb" : rule.type === "number" ? `${rule.min}~${rule.max}` : rule.type}`).join(" ");
+  `${name}=${rule.type === "hex-rgb" ? "#rrggbb" : rule.type === "number" ? `${rule.min}~${rule.max}` : rule.type === "enum" ? rule.values.join("|") : rule.type}`).join(" ");
 
 export const effectId = (scene, kind) => `${scene.id}-fx-${kind}`;
 
@@ -37,7 +37,7 @@ export function applyTechnique(plan, number, {technique, parameters = {}, from, 
   }
   const entry = findTechnique("effect", technique);
   if (!entry) {
-    const ids = discoverTechniques().map(item => item.id).join(", ");
+    const ids = discoverTechniques().filter(item => ["camera", "effect"].includes(item.kind)).map(item => item.id).join(", ");
     throw new PlanError("UNKNOWN_TECHNIQUE", `${technique} cannot be applied to a scene. Use one of: ${ids}, default. Editing techniques such as match-cut are guidance in studio guide.`);
   }
   const engine = projectEngine(plan);

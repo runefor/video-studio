@@ -65,7 +65,7 @@ async function main([command, ...args]) {
       const {loadHeroAsset} = await import("./hero-assets.mjs");
       const {heroRuntimeFiles} = await import("./hyperframes-hero-assets.mjs");
       heroRuntimeFiles();
-      for (const model of models) loadHeroAsset(model, assetsDir, project.slug);
+      for (const model of models.filter(model => model.asset)) loadHeroAsset(model, assetsDir, project.slug);
     }
     return console.log(values.json ? JSON.stringify(result, null, 2) : `${project.slug}: ${result.engine} (${result.backend}) · ${result.width}×${result.height} · ${result.profile.kind}`);
   }

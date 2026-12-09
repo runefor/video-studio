@@ -7,7 +7,7 @@ import { loadMotionCore } from "./motion-sdk.mjs";
 
 const upstream = new URL("../.agents/skills/motionmaxxing/", import.meta.url);
 const runtime = fileURLToPath(new URL("runtime/hero3d/", upstream));
-const adapters = ["frame-lifecycle.mjs", "hyperframes-hero.mjs"];
+const adapters = ["frame-lifecycle.mjs", "hyperframes-hero.mjs", "scene-presets.mjs"];
 
 export function heroRuntimeFiles(useMotion = false) {
   const vendor = ["three.module.js", "three.core.js", "opentype.module.js"];
@@ -40,7 +40,7 @@ window.__hf.buildReady.studioHero3d = Promise.all([
   import("./assets/hyperframes-hero.mjs"),
   import("./assets/hero3d/hero3d.js")${useMotion ? ', import("./assets/motion-capture.mjs"), import("./assets/motion-core.mjs")' : ""}
 ]).then(([adapter, hero, motion, sdk]) => adapter.installHeroLayers(
-  ${JSON.stringify(config)}, hero.createHero3D, motion && (canvases => motion.createMotionCapture(sdk, canvases))
+  ${JSON.stringify(config)}, hero, motion && (canvases => motion.createMotionCapture(sdk, canvases))
 ));
 // The pinned runtime observes this rejection and stops capture.
 window.__hf.buildReady.studioHero3d.catch(() => {});

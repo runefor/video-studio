@@ -66,7 +66,10 @@ function catalogue() {
       engines: entry.engines, parameters: describeParameters(entry) || "없음",
       provenance: entry.provenance ?? "이 저장소의 자체 구현 · 외부 코드나 에셋 없음",
       cost: entry.engines.includes("ffmpeg") ? "낮음 · FFmpeg 필터, 브라우저 불필요" : "높음 · 브라우저 렌더 필요",
-      command: `npm run studio -- apply <slug> <장면 번호> ${entry.id}${example}`};
+      // Spatial cameras and presets are model-layer fields, not scene-wide `apply` techniques.
+      command: entry.kind === "scene-preset" ? `"layers": [{"id": "set-1", "kind": "model", "preset": "${entry.id}"}]`
+        : entry.kind === "camera-3d" ? `"layers": [{"id": "set-1", "kind": "model", "preset": "product-reveal", "camera": {"track": "${entry.id}"}}]`
+          : `npm run studio -- apply <slug> <장면 번호> ${entry.id}${example}`};
   });
 }
 
