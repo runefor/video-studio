@@ -39,9 +39,58 @@ These results describe tested configurations. Record the OS, Node.js, FFmpeg and
 
 ### Optional Hero3D browser regression
 
-After `npm ci`, provide the local Chrome or Chromium path as above and set `STUDIO_VERIFY_HERO3D=1` before running `node --test scripts/hero3d-browser.test.mjs`. The test generates its own PBR GLB, renders a two-shot MP4 through the Studio CLI, checks decoded pixels, verifies repeated and reordered browser seeks, induces context loss, and opens the existing motionmaxxing 3D demo. It uses the same-backend browser pixel hash as its seek comparison, without assuming equality across different drivers or platforms.
+After `npm ci`, provide the local Chrome or Chromium path as above and set `STUDIO_VERIFY_HERO3D=1` before running `node --test scripts/hero3d-browser.test.mjs`. The test generates its own PBR GLB and a bundle v1 manifest that pins the first shot, renders a two-shot MP4 through the Studio CLI, checks decoded pixels, verifies repeated and reordered browser seeks, induces context loss, and opens the existing motionmaxxing 3D demo. It uses the same-backend browser pixel hash as its seek comparison, without assuming equality across different drivers or platforms.
 
 Once the [private Motion SDK archive](architecture.md#use-motion-core-for-hero3d-frame-capture) is available locally, also set `STUDIO_VERIFY_MOTION=1` to run the same render and seek checks through the Motion capture path. The archive is optional in the public repository's default CI.
+
+## Visual regression and benchmark
+
+`npm test` includes [visual-regression.test.mjs](../scripts/visual-regression.test.mjs), which needs FFmpeg and ffprobe on PATH and no GPU or browser. Without them its render tests are skipped. It renders synthetic FFmpeg fixtures and checks:
+
+- 25/1 and 30/1 exports for codec, size, rate and decoded frame count, plus a one-frame export.
+- First, middle and last frames that are not black, flat or non-finite. Decoded 8-bit frames cannot hold NaN, so a NaN shading result appears as black or flat output.
+- Repeated and shuffled seeks that reproduce sequential decoding exactly, and a second render within the FFmpeg tolerance.
+- Short and truncated or damaged MP4s, which fail the export check with `INCOMPLETE_RENDER`.
+- An eight-frame contact sheet that includes the first and last frames.
+- 24000/1001 and 30000/1001, which prompt plans reject with `Use 25 or 30 for fps`. The Hero3D frame lifecycle keeps rational timing internally, and its unit tests use 30000/1001.
+
+`npm run bench` renders the same kind of synthetic fixtures through every engine and writes raw results to `out/bench/<time>/results.json`. Each fixture's MP4 and contact sheet are also saved there. These outputs are git-ignored. Do not commit them.
+
+```powershell
+$env:HYPERFRAMES_BROWSER_PATH = 'C:/Program Files/Google/Chrome/Application/chrome.exe'
+npm run bench -- --runs 2
+```
+
+| Fixture | Content |
+| --- | --- |
+| `ffmpeg-card` | 2-second 1080×1080 card, 30 fps, FFmpeg |
+| `hyperframes-card` | the same card through HyperFrames (`chromium-dom`) |
+| `hyperframes-hero3d` | two 1-second Hero3D scenes with a cut, 25 fps, using the generated PBR test GLB (`hero3d-webgl2`) |
+
+`--fixture <name>` selects fixtures. The result records the OS, CPU, memory, GPU names and driver versions (queried on Windows only and reported as `unverified` elsewhere), Node.js, FFmpeg, HyperFrames and browser versions, the backend, and the commit with a dirty flag. For HyperFrames it also records the WebGL renderer reported by the HyperFrames GPU probe and the HyperFrames stage summary. Each run records wall time, the ffprobe/decode verification time and peak memory. The peak memory value is an explicit estimate: the system-wide increase in used memory, sampled every 100 ms, so other processes affect it. A fixture whose browser or tool cannot be identified is marked `unverified` instead of failing, and its results are never inferred. Any frame issue, seek mismatch or re-render difference above the backend's tolerance fails the command.
+
+Seeks within one file must match sequential decoding exactly. Two renders of the same fixture on the same machine and backend are compared as the mean absolute RGB difference of 64×64 decoded frames, in 8-bit code values. The allowed differences are 0.5 for `ffmpeg-filtergraph`, 1.5 for `chromium-dom` and 2 for `hero3d-webgl2`. These values leave headroom for encoder and driver variation. Byte equality across GPUs is not expected.
+
+Results from 2026-12-10 on Windows 11 Pro build 26300, AMD Ryzen 5 7500F (12 threads), 31.6 GiB RAM, NVIDIA GeForce RTX 5060 Ti with driver 32.0.16.2114, Node.js 26.12.1, FFmpeg 8.1.1 (Gyan full build), HyperFrames 0.9.106 and Chrome 158.0.8127.108. HyperFrames used hardware WebGL through ANGLE Direct3D 11. Other workloads were running, so treat the memory estimates as approximate.
+
+| Fixture | Frames | Wall time, run 1 / run 2 | HyperFrames stages, run 1 / run 2 | Peak memory estimate | Frame checks |
+| --- | --- | --- | --- | --- | --- |
+| `ffmpeg-card` | 60 | 0.55 s / 0.74 s | n/a | 0.15 / 0.14 GB | no issues; seek and re-render difference 0 |
+| `hyperframes-card` | 60 | 28.0 s / 21.8 s | setup 7.3 / 6.0 s, capture 13.1 / 10.5 s, encode 0.3 / 0.5 s | 1.06 / 1.16 GB | no issues; seek and re-render difference 0 |
+| `hyperframes-hero3d` | 50 | 29.0 s / 29.0 s | setup 1.2 / 3.3 s, capture with streaming encode 18.2 / 17.0 s | 1.41 / 0.90 GB | no issues; seek and re-render difference 0 |
+
+Decoding and verification took 0.3 to 0.5 seconds per run. These numbers are offline export throughput, not interactive preview frame pacing. macOS, Linux and other GPUs have not been benchmarked and remain unverified.
+
+### Quality tiers
+
+Studio renders raster frames only. Each Hero3D frame is drawn once, at pixel ratio 1, without sample accumulation. Preflight for HyperFrames reports `rendering: "raster"` and the bounds of its two tiers:
+
+| Tier | Used by | Bounds |
+| --- | --- | --- |
+| `preview` (default for interactive work) | `studio preview` | 20-second setup and 5-second frame deadlines. A superseded frame is skipped. |
+| `export` | `studio render` | The same deadlines, plus a GPU completion fence before capture. A late frame fails the render. One worker and a 15-minute job deadline. |
+
+Path tracing is not available. A plan that sets `requirements.rendering` to anything other than `raster`, such as `"path-traced"`, fails preflight, preview and render with `UNSUPPORTED_RENDERING`. Studio does not fall back to raster. Render that shot in another tool and use the result as a scene video.
 
 ## Repository checks
 

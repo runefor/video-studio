@@ -2,6 +2,7 @@ import { existsSync, readdirSync } from "node:fs";
 import { join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { PlanError } from "../src/prompt/scene-schema.mjs";
+import { renderTiers } from "../src/prompt/render-contract.mjs";
 import { loadMotionCore } from "./motion-sdk.mjs";
 
 const upstream = new URL("../.agents/skills/motionmaxxing/", import.meta.url);
@@ -30,7 +31,8 @@ export function heroRuntimeFiles(useMotion = false) {
 
 export function heroScript(scenes, {width, height, fps}, {seed, quality, useMotion}) {
   if (!scenes.length) return "";
-  const config = {scenes, width, height, fps: {numerator: fps, denominator: 1}, seed, quality};
+  const {setupMs, frameMs} = renderTiers[quality];
+  const config = {scenes, width, height, fps: {numerator: fps, denominator: 1}, seed, quality, setupMs, frameMs};
   return `<script>
 window.__hf = window.__hf || {};
 window.__hf.buildReady = window.__hf.buildReady || {};

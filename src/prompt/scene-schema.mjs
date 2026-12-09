@@ -91,9 +91,16 @@ function checkLayer(layer, ids, frames, label) {
       layer.effects.forEach((effect, i) => checkEffect(effect, ids, frames, `${label} effect ${i + 1}`));
       break;
     case "model":
-      checkShape(layer, ["id", "kind", "asset", "features", "passes", "rotationY"], label);
+      checkShape(layer, ["id", "kind", "asset", "manifest", "features", "passes", "rotationY"], label);
       claimId(layer.id, ids, label);
       checkAsset(layer.asset);
+      if (layer.manifest !== undefined) {
+        checkShape(layer.manifest, ["path", "sha256"], `${label}.manifest`);
+        checkAsset(layer.manifest.path);
+        if (!/\.json$/i.test(layer.manifest.path) || !/^[a-f0-9]{64}$/.test(layer.manifest.sha256)) {
+          throw new PlanError("INVALID_PLAN", `${label}.manifest needs a local .json path and its lowercase SHA-256`);
+        }
+      }
       if (!/\.(?:glb|gltf)$/i.test(layer.asset) ||
           (layer.features !== undefined && (!Array.isArray(layer.features) || layer.features.some(feature => !geometryFeatures.includes(feature)))) ||
           (layer.passes !== undefined && (!Array.isArray(layer.passes) || layer.passes.some(pass => !["color", "alpha", "depth"].includes(pass))))) {

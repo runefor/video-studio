@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { once } from "node:events";
 import { createServer } from "node:http";
-import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { extname, isAbsolute, join, relative, resolve } from "node:path";
 import { promisify } from "node:util";
@@ -10,7 +10,8 @@ import { fileURLToPath } from "node:url";
 import test from "node:test";
 import { launchChrome } from "../.agents/skills/motionmaxxing/scripts/_cdp.mjs";
 import { localBrowser } from "./engine.mjs";
-import { heroGlb } from "./test-fixtures/hero-model.mjs";
+import { createHash } from "node:crypto";
+import { heroGlb, heroManifest } from "./test-fixtures/hero-model.mjs";
 
 const exec = promisify(execFile);
 const studio = fileURLToPath(new URL("./studio.mjs", import.meta.url));
@@ -59,12 +60,17 @@ async function verifyHero(t, useMotion) {
   const planFile = join(cwd, "private", slug, "video.json");
   const plan = JSON.parse(await readFile(planFile, "utf8"));
   if (useMotion) plan.requirements = {backend: "hero3d-webgl2-motion", tools: {motion: "0.1.0"}};
+  // The first shot references the GLB through its pinned bundle manifest; the second uses the plain path.
+  const manifest = heroManifest(heroGlb());
+  const pinned = {path: "prop/manifest.json", sha256: createHash("sha256").update(manifest).digest("hex")};
   plan.scenes = [[-35, 48], [160, 96]].map((rotationY, i) => ({
     id: `scene-${i + 1}`, kind: "card", frames: 6,
-    layers: [{id: `hero-${i + 1}`, kind: "model", asset: "hero.glb", rotationY}],
+    layers: [{id: `hero-${i + 1}`, kind: "model", asset: "prop/asset.glb", rotationY, ...(i === 0 && {manifest: pinned})}],
   }));
-  const asset = join(cwd, "public", slug, "hero.glb");
+  const asset = join(cwd, "public", slug, "prop", "asset.glb");
+  await mkdir(join(cwd, "public", slug, "prop"));
   await writeFile(asset, heroGlb());
+  await writeFile(join(cwd, "public", slug, "prop", "manifest.json"), manifest);
   await writeFile(planFile, JSON.stringify(plan));
 
   const preflight = JSON.parse((await run("preflight", slug, "--json")).stdout);
