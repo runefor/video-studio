@@ -75,6 +75,7 @@ const renderTechniques = [
     id: "tint",
     name: "Background color tint",
     kind: "effect",
+    category: "lighting",
     engines: ["ffmpeg"],
     parameters: {
       color: {type: "hex-rgb", required: true},

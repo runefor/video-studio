@@ -34,15 +34,22 @@ function thumbnailUrl(item) {
   if (thumbnail.startsWith(khronosModels)) return thumbnail;
 }
 
+const categories = { camera: "카메라", lighting: "조명·색", material: "재질", vfx: "VFX", "3d": "3D" };
+
 function techniqueCard(technique, clips) {
-  const { id, name, description, useWhen, prompt, applicable } = technique;
+  const { id, name, description, useWhen, prompt, applicable, category, engines, parameters, provenance, cost, command } = technique;
   const url = Object.hasOwn(clips, id) && clipUrl(clips[id]);
+  const facts = [["분류", categories[category] ?? category], ["파라미터", parameters], ["지원 엔진", engines?.join(", ")],
+    ["예시 영상", url && "로컬 FFmpeg로 만든 합성 예시"], ["출처", provenance], ["렌더 비용", cost]]
+    .filter(([, value]) => value).map(([term, value]) => `<dt>${term}</dt><dd>${escape(value)}</dd>`).join("");
   return `<article class="technique">
     <header><h3>${escape(name)}</h3><span class="mode">${applicable ? "바로 적용 가능" : "연출 학습용"}</span></header>
     ${url ? `<video controls playsinline preload="metadata" aria-label="${escape(name)} 미리보기" src="${escape(url)}"></video>` : ""}
-    <p>${escape(description)}</p>
+    ${description ? `<p>${escape(description)}</p>` : ""}
     ${useWhen ? `<dl><dt>어울리는 장면</dt><dd>${escape(useWhen)}</dd></dl>` : ""}
     ${prompt ? `<dl class="example"><dt>이렇게 요청해 보세요</dt><dd>${escape(prompt)}</dd></dl>` : ""}
+    ${facts ? `<dl class="facts">${facts}</dl>` : ""}
+    ${command ? `<dl><dt>적용 예시</dt><dd><code>${escape(command)}</code></dd></dl>` : ""}
   </article>`;
 }
 
@@ -70,7 +77,7 @@ nav{display:flex;flex-wrap:wrap;gap:1rem;margin-top:1.3rem}section{margin-top:3r
 .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,21rem),1fr));gap:1.35rem}
 .technique{padding:1.3rem;border:1px solid #b9bdb1;background:#fffef9;min-width:0}.technique header{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:baseline;gap:.6rem}
 .mode,dt,small{font-size:.84rem;color:#3e554a}.mode{font-weight:650}p,dd,li,.mode{overflow-wrap:anywhere}.technique p,.technique dl{margin-top:1rem}
-dt{font-weight:700}dd{white-space:pre-line}.example{border-left:.2rem solid #b75e39;padding-left:.8rem}.technique video{display:block;margin-top:1rem;width:100%;max-height:20rem;background:#16211d}
+dt{font-weight:700}dd{white-space:pre-line}.facts{display:grid;grid-template-columns:auto minmax(0,1fr);gap:.15rem .8rem}code{overflow-wrap:anywhere}.example{border-left:.2rem solid #b75e39;padding-left:.8rem}.technique video{display:block;margin-top:1rem;width:100%;max-height:20rem;background:#16211d}
 .references{border-top:1px solid #b9bdb1;padding-top:2rem}.references h3{margin:1.4rem 0 .65rem}.references ul{list-style:none;padding:0}
 .references li{min-width:0}.references small{display:block}.references p{margin:.65rem 0;color:#44554e}.tip b{font-size:.87rem}
 .references ul.grid>li{border-top:1px solid #b9bdb1;padding:.75rem 0}.references img{display:block;max-width:100%;height:9rem;object-fit:contain;object-position:left center;margin-bottom:.5rem}

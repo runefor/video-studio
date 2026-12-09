@@ -53,7 +53,9 @@ The [onboarding workflow](../.github/workflows/onboarding.yml) runs artifact-pat
 | --- | --- |
 | `make <brief> [--media <folder>] [--draft]` | Creates a new local plan and copy table, leaving existing projects and source media intact. The default engine for prompts is FFmpeg. A folder produces A/B previews unless `--draft` is set. |
 | `compare <slug>` | Produces low-resolution FFmpeg previews for the first four seconds or the full project if shorter. Both use the same content and timing. |
-| `choose <slug> <A|B> --id <id>` | Applies a reviewed choice and exports the full video unless `--draft` is set. If the plan, copy or assets changed, generate a new comparison. |
+| `compare <slug> --scene <n> --technique <id> [--param <name=value>]... [--from <s>] [--to <s>]` | A is the current plan and B applies only that technique to scene `n`. Both previews cover the effect window, or the whole scene for a camera move, capped at five seconds. Media, copy, timing and the audio mix at that point are identical. |
+| `choose <slug> <A|B> --id <id>` | Applies a reviewed choice and exports the full video unless `--draft` is set. If the plan (including its seed), copy, assets, FFmpeg build, renderer code or `VIDEO_STUDIO_FONT` changed, generate a new comparison. |
+| `apply <slug> <scene> <id|default> [--param <name=value>]... [--from <s>] [--to <s>]` | Sets a camera move or one effect on one scene through edit history. Parameters missing on first use come from the registry example. Unknown techniques, parameters, windows and engines the effect does not support fail with the accepted values. |
 | `edit <slug> <scene>` and `undo <slug>` | Edits one numbered scene or restores the previous selection or edit. Use `render` after changing a plan to update the final MP4. |
 | `render <slug> [--engine <engine>]` | Exports the saved prompt plan to `out/<slug>/<engine>.mp4`. An explicit engine overrides the saved selection for that run. Native projects use their own engine. |
 
