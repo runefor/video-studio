@@ -1,0 +1,24 @@
+name: Release policy
+
+# Evaluate the source branch using the workflow from main. This job needs no checkout or token access.
+on:
+  pull_request_target:
+    branches: [main]
+    types: [opened, reopened, synchronize, edited]
+
+permissions: {}
+
+jobs:
+  release-source:
+    name: Main release source
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Require the repository's develop branch
+        env:
+          HEAD_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name }}
+        run: |
+          if [[ "$GITHUB_HEAD_REF" != develop || "$HEAD_REPOSITORY" != "$GITHUB_REPOSITORY" ]]; then
+            echo '::error::Open work pull requests against develop. Promote releases to main from this repository’s develop branch.'
+            exit 1
+          fi
