@@ -61,7 +61,8 @@ export function applyTechnique(plan, number, {technique, parameters = {}, from, 
     const frame = seconds === undefined ? previous?.[field] : Math.round(Number(seconds) * plan.fps);
     if (frame !== undefined) effect[field] = frame;
   }
-  effect.parameters = {...exampleParameters(entry), ...previous?.parameters, ...parameters};
+  // Effects with presets resolve defaults at render time, so a preset is not masked here.
+  effect.parameters = {...(entry.presets ? {} : exampleParameters(entry)), ...previous?.parameters, ...parameters};
   layer.effects = previous ? layer.effects.map(item => item === previous ? effect : item) : [...layer.effects, effect];
   try { validatePlan(plan); } catch (error) {
     if (error.code === "INVALID_PARAMETER") error.message += `. Use ${describeParameters(entry)}.`;

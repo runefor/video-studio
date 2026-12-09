@@ -97,7 +97,7 @@ const renderTechniques = [
   {
     id: "rain",
     name: "Rain on a surface with falling streaks",
-    kind: "effect", space: "screen", engines: ["hyperframes"],
+    kind: "effect", category: "vfx", space: "screen", engines: ["hyperframes"],
     parameters: {
       preset: {type: "enum", values: ["drizzle", "storm"]},
       drops: {type: "number", min: 0, max: 1, default: 0.5},
@@ -116,7 +116,7 @@ const renderTechniques = [
   {
     id: "liquid-glass",
     name: "Drifting liquid-glass lens refraction",
-    kind: "effect", space: "screen", engines: ["ffmpeg", "hyperframes"],
+    kind: "effect", category: "material", space: "screen", engines: ["ffmpeg", "hyperframes"],
     parameters: {
       preset: {type: "enum", values: ["lens", "bubble"]},
       radius: {type: "number", min: 0.05, max: 0.35, default: 0.22},
@@ -133,7 +133,7 @@ const renderTechniques = [
   {
     id: "optical-scan",
     name: "Optical scan band and scanlines",
-    kind: "effect", space: "screen", engines: ["ffmpeg", "hyperframes"],
+    kind: "effect", category: "vfx", space: "screen", engines: ["ffmpeg", "hyperframes"],
     parameters: {
       preset: {type: "enum", values: ["sweep", "scanner"]},
       direction: {type: "enum", values: ["down", "up", "right", "left"], default: "down"},
@@ -151,7 +151,7 @@ const renderTechniques = [
   {
     id: "snow",
     name: "Depth snow with parallax and defocus",
-    kind: "effect", space: "world", engines: ["hyperframes"],
+    kind: "effect", category: "vfx", space: "world", engines: ["hyperframes"],
     parameters: {
       preset: {type: "enum", values: ["flurry", "blizzard"]},
       density: {type: "number", min: 0, max: 1, default: 0.5},

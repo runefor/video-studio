@@ -12,6 +12,7 @@ import { validatePlan } from "../src/prompt/plan.mjs";
 import { requireRenderCapabilities } from "../src/prompt/render-contract.mjs";
 import { discoverTechniques, effectParameters } from "../src/prompt/techniques.mjs";
 import { localBrowser } from "./engine.mjs";
+import { applyTechnique } from "./history.mjs";
 import { glassFilter, scanFilter } from "./render-ffmpeg.mjs";
 
 const exec = promisify(execFile);
@@ -59,6 +60,14 @@ test("plans reject unknown, out-of-range and non-member effect parameters", () =
   for (const parameters of [{density: 2}, {gravity: 1}, {preset: "hail"}, {wind: Number.NaN}]) {
     assert.throws(() => validatePlan(planWith({kind: "snow", parameters})), /INVALID|unknown field/i, JSON.stringify(parameters));
   }
+});
+
+test("apply keeps a chosen preset effective", () => {
+  const plan = {...planWith({kind: "tint", parameters: {color: "#000000", opacity: 0}}), engine: "hyperframes"};
+  delete plan.scenes[0].layers;
+  applyTechnique(plan, 1, {technique: "rain", parameters: {preset: "storm"}});
+  assert.deepEqual(plan.scenes[0].layers[0].effects[0].parameters, {preset: "storm"});
+  assert.equal(effectParameters(plan.scenes[0].layers[0].effects[0]).drops, 0.9);
 });
 
 test("unsupported engines fail with the eligible engines", () => {
