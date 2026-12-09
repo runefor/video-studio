@@ -23,7 +23,7 @@ The `cinematic-drift` camera technique uses a small push-in and horizontal offse
 
 Scene `layers` are optional. An `adjustment` layer contains effects in paint order, above the background and below the copy and logo. Each effect uses its own `kind` to select the parameter schema. Frame windows are scene-local and use an inclusive start and exclusive end, defaulting to `0` and the scene's `frames`. Durations are integer frames at the plan FPS. An edit that shortens the scene past an explicit end frame is rejected.
 
-A `model` layer can describe a local asset and its required geometry features and output passes. For native 3D in a prompt project, select HyperFrames and use the [Hero3D WebGL2 adapter](#hero3d-in-hyperframes). For FFmpeg, reference a locally rendered image or video as the scene background. Physical import transforms, recipe and source hashes, and compiler provenance belong to the [asset manifest contract](https://github.com/runefor/video-studio/issues/12).
+A `model` layer can describe a local asset and its required geometry features and output passes. For native 3D in a prompt project, select HyperFrames and use the [Hero3D WebGL2 adapter](#hero3d-in-hyperframes). For FFmpeg, reference a locally rendered image or video as the scene background. Physical import transforms belong to the scene. Source hashes, compiler versions and provenance come from a [pinned bundle manifest](#externally-compiled-models).
 
 ### Preflight and extensions
 
@@ -76,6 +76,35 @@ The [frame lifecycle](../src/hero3d/frame-lifecycle.mjs) carries the frame index
 Use the HyperFrames preview for model scenes. To change their duration through the CLI, use `edit <slug> <scene> --seconds <seconds> --no-compare`. The existing edit comparison uses the FFmpeg adapter.
 
 Hero3D export uses one HyperFrames worker with strict capture readiness, a 15-minute producer deadline, and a separate staged output. Studio checks the frame count, FPS, dimensions and codec before replacing an existing output. The browser regression covers repeated and backward seeks across a cut with exact pixel hashes on the same browser/backend, plus context loss and the legacy motionmaxxing demo. See [local verification](local-verification.md) for the opt-in command.
+
+### Externally compiled models
+
+A model layer can reference a GLB compiled by the external asset compiler (`asset-forge`) through that bundle's versioned manifest. Studio reads only the manifest and the GLB it lists. It does not run or import the compiler, and plans without a manifest keep working unchanged. Copy the bundle directory under `public/<slug>/` and pin the digest from its `manifest.sha256`, taken from a trusted source.
+
+```json
+{
+  "id": "prop-main",
+  "kind": "model",
+  "asset": "prop/asset.glb",
+  "manifest": {"path": "prop/manifest.json", "sha256": "<64 lowercase hex>"},
+  "rotationY": [-55, -20]
+}
+```
+
+Preflight and staging run the same [manifest checks](../scripts/asset-manifest.mjs) before any HyperFrames work. Then the usual Hero3D GLB checks apply.
+
+| Check | Supported | Failure code |
+| --- | --- | --- |
+| Manifest bytes | SHA-256 equals the plan pin, at most 256 KiB, UTF-8 JSON object | `MANIFEST_HASH_MISMATCH`, `INVALID_MANIFEST` |
+| Contract version | `manifest_version` 1, with only bundle v1 top-level fields | `UNSUPPORTED_MANIFEST` (`field`, `supported`, `actual`) |
+| Source hash | `asset` equals the manifest directory plus `formats.glb`. The file is listed as `kind: glb`, and its byte count and SHA-256 match | `INVALID_PLAN`, `ASSET_HASH_MISMATCH` |
+| Units and axes | Meters, right-handed, `+Y` up, `+Z` forward | `UNSUPPORTED_MANIFEST` |
+| Compiler version | `provenance.blender.version` >=5.0.0 <6.0.0 | `UNSUPPORTED_MANIFEST` |
+| License and provenance | origin `asset-forge-synthetic`, license `LicenseRef-AssetForge-Private`; no compiler check recorded as `fail` | `UNSUPPORTED_MANIFEST`, `INVALID_MANIFEST` |
+| PBR color space | Base color maps are `sRGB`, normal and ORM maps `Non-Color` | `INVALID_MANIFEST` |
+| Textures, LOD, colliders, rig | Constant-factor PBR only, no LOD or collision geometry, at most a static `rigid_hierarchy` in its `authored_static` pose | `UNSUPPORTED_MANIFEST` |
+
+Unsupported features are never dropped. The error names the field and the action, such as exporting without LODs or prerendering the model as an image or video scene. The original bundle under `public/<slug>/` is read-only input. The derived copy is staged as `assets/model-N.glb` in a snapshot under `private/<slug>/hyperframes/<key>/`. The key is a SHA-256 over the composition, which records the pinned manifest digest and render options, and over every staged byte including the GLB and pinned runtime. A change to the GLB, compiler or contract version, or options produces a new snapshot without replacing the previous one. The manifest is not shipped to the browser, and the composition fetches only its staged loopback GLB.
 
 ### Use Motion Core for Hero3D frame capture
 
