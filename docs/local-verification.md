@@ -24,7 +24,7 @@ HYPERFRAMES_BROWSER_PATH=/path/to/chrome \
 
 | Engine | Local requirements |
 | --- | --- |
-| FFmpeg | Node.js 22 or newer, FFmpeg and ffprobe on PATH, `drawtext` and `perspective` filters, `libx264` and AAC encoders. Windows uses installed Korean fonts or an explicit `VIDEO_STUDIO_FONT` file. On macOS/Linux the renderer can use the npm fonts after installation or a compatible system font. The regular Studio FFmpeg path works without npm dependencies when the font is available. |
+| FFmpeg | Node.js 22 or newer, FFmpeg and ffprobe on PATH, `drawtext` and `perspective` filters, `libx264` and AAC encoders. Windows uses installed Korean fonts or an explicit `VIDEO_STUDIO_FONT` file. On macOS/Linux the renderer can use the npm fonts after installation or a compatible system font. Homebrew's `ffmpeg` formula lacks `drawtext`; on macOS run `brew install ffmpeg-full` and put `$(brew --prefix ffmpeg-full)/bin` first on PATH. The regular Studio FFmpeg path works without npm dependencies when the font is available. |
 | HyperFrames | Repository-pinned HyperFrames 0.9.106, Chrome/Chromium and FFmpeg. Set `HYPERFRAMES_BROWSER_PATH` for local CI. |
 
 The same command is intended for Windows, macOS and Linux. The following runs completed on 2026-12-07 with 39 tests passed and 0 skipped.
@@ -34,6 +34,14 @@ The same command is intended for Windows, macOS and Linux. The following runs co
 | Windows 11 x64, build 26200 | 26.12.1 | Verified with FFmpeg 8.1.1 (Gyan full build) | Verified with Chrome 158.0.8127.37 |
 | Ubuntu 24.04 x64 in WSL | 24.15.0 | Verified with FFmpeg 6.1.1-3ubuntu5 | Pending |
 | macOS | Pending native verification | Pending | Pending |
+
+The [hosted full check](#hosted-ci-policy) on 2026-12-10 ran `npm run ci:local -- --engine hyperframes` with Node.js 24.22.3: 61 tests, 59 passed and 2 opt-in browser tests skipped. Both engines exported and decoded all 30 frames on each runner.
+
+| Hosted runner | FFmpeg | Browser | FFmpeg export | HyperFrames export |
+| --- | --- | --- | --- | --- |
+| Ubuntu 24.04 x64 | Ubuntu `ffmpeg` package | Google Chrome | Verified | Verified |
+| Windows Server 2025 x64 | 9.1 Gyan essentials (Chocolatey) | Google Chrome | Verified | Verified |
+| macOS 15 arm64 | 9.1 Homebrew `ffmpeg-full` | Google Chrome | Verified | Verified |
 
 These results describe tested configurations. Record the OS, Node.js, FFmpeg and browser versions along with the engines exercised when verifying another environment.
 
@@ -94,7 +102,29 @@ Path tracing is not available. A plan that sets `requirements.rendering` to anyt
 
 ## Repository checks
 
-The [onboarding workflow](../.github/workflows/onboarding.yml) runs artifact-path and redacted secret checks, then installs the locked dependencies and verifies a synthetic FFmpeg export on Ubuntu. See the [privacy boundary](privacy.md) for what these checks cover.
+The [onboarding workflow](../.github/workflows/onboarding.yml) runs artifact-path and redacted secret checks, then runs `npm run ci:local`. See the [privacy boundary](privacy.md) for what these checks cover.
+
+### Hosted CI policy
+
+| Event | Jobs | Purpose |
+| --- | --- | --- |
+| Pull request, any base | Privacy, then the synthetic FFmpeg starter on Ubuntu 24.04 | Light gate for every update. A newer push to the same pull request cancels the older run. |
+| Pull request that changes only top-level Markdown, `LICENSE`, `docs/` or GitHub templates | Privacy | The render job is skipped and reported as skipped, never left pending. |
+| Push to `main` (the release merge) | Privacy, then `ci:local --engine hyperframes` on Ubuntu 24.04, Windows Server 2025 and macOS 15 | Full check, once per merge. Rulesets admit changes to `main` only through the release pull request, so no direct push duplicates it. |
+| Manual `workflow_dispatch` on any branch | Same as a push to `main` | Explicit run of the full check, for example before promoting a risky change. |
+| Push to `develop` or a work branch | None | The pull request run already covered the same commit. |
+
+Each job has a timeout. npm downloads are cached by `package-lock.json` and the Gitleaks binary is cached by version. Main and manual runs are never cancelled. The only required status check is the separate *Main release source* check, so skipped jobs cannot block a merge. The workflow uses GitHub-hosted runners only. Self-hosted runners would run untrusted pull request code on the owner's hardware and are not used.
+
+There is no separate release or deployment workflow. The full run on the `main` merge commit is the release evidence. If it fails, GitHub notifies the person who merged. Revert the merge on a branch from `develop` (`git revert -m 1 <merge-commit>`), merge it into `develop`, and promote it through the usual release pull request. The next full run must pass.
+
+Measured on GitHub-hosted runners in December 2026 (wall time per job, before → after this policy). The repository is public, so hosted minutes are not billed. On a private plan, macOS minutes count at a higher multiplier, which is why only the release merge uses it.
+
+| Event | Before | After |
+| --- | --- | --- |
+| Work pull request update 2 jobs: Privacy 50 s + Ubuntu starter 73 s | 2 jobs: Privacy 19 s with cached Gitleaks + Ubuntu starter, about the same as before |
+| Merge into `develop` | 2 jobs, about 2 min, repeating the pull request run | None |
+| Release merge into `main` | 2 jobs, Ubuntu FFmpeg only, repeating the release pull request run | 4 jobs once: Privacy 19 s, Ubuntu 57 s, Windows 1 min 43 s, macOS 3 min 19 s (2 min 17 s of it installing FFmpeg). All three OSes check FFmpeg and HyperFrames |
 
 ## Studio workflow contracts
 
