@@ -2,8 +2,74 @@ import { createHash, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, renameSync, rmSync, rmdirSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
+import { validatePlan } from "../src/prompt/plan.mjs";
+import { PlanError, planVersion } from "../src/prompt/scene-schema.mjs";
+import { discoverTechniques, findTechnique } from "../src/prompt/techniques.mjs";
 import { loadProject, readJSON } from "./projects.mjs";
 import { renderFFmpeg } from "./render-ffmpeg.mjs";
+import { projectEngine } from "./render-preflight.mjs";
+
+// Values for a guide clip or a first application, derived from the registry rules.
+export function exampleParameters(entry) {
+  return Object.fromEntries(Object.entries(entry.parameters).map(([name, rule]) => [name, rule.example ?? rule.default ??
+    (rule.type === "hex-rgb" ? "#ec9a48" : rule.type === "number" ? (rule.min + rule.max) / 2 : undefined)])
+    .filter(([, value]) => value !== undefined));
+}
+
+export const describeParameters = entry => Object.entries(entry.parameters).map(([name, rule]) =>
+  `${name}=${rule.type === "hex-rgb" ? "#rrggbb" : rule.type === "number" ? `${rule.min}~${rule.max}` : rule.type}`).join(" ");
+
+export const effectId = (scene, kind) => `${scene.id}-fx-${kind}`;
+
+// Apply one executable camera move or effect to a single scene, in place. Each
+// effect kind has one slot in the scene's own adjustment layer, so applying it
+// again replaces that slot and keeps earlier parameters that were not given.
+export function applyTechnique(plan, number, {technique, parameters = {}, from, to} = {}) {
+  if (!Number.isSafeInteger(number) || number < 1 || number > plan.scenes.length) throw new Error(`장면 번호는 1부터 ${plan.scenes.length}까지입니다.`);
+  const scene = plan.scenes[number - 1];
+  if (technique === "default" || findTechnique("camera", technique)) {
+    if (Object.keys(parameters).length || from !== undefined || to !== undefined) {
+      throw new PlanError("INVALID_PARAMETER", `Camera move ${technique} spans the whole scene and takes no parameters.`);
+    }
+    if (technique === "default") delete scene.technique;
+    else scene.technique = technique;
+    return plan;
+  }
+  const entry = findTechnique("effect", technique);
+  if (!entry) {
+    const ids = discoverTechniques().map(item => item.id).join(", ");
+    throw new PlanError("UNKNOWN_TECHNIQUE", `${technique} cannot be applied to a scene. Use one of: ${ids}, default. Editing techniques such as match-cut are guidance in studio guide.`);
+  }
+  const engine = projectEngine(plan);
+  if (!entry.engines.includes(engine)) {
+    throw new PlanError("UNSUPPORTED_EFFECT", `${technique} renders only with ${entry.engines.join(", ")} but this project uses ${engine}. Set "engine": "${entry.engines[0]}" in video.json or pick one from studio techniques --engine ${engine}.`,
+      {effect: technique, engine, eligible: entry.engines});
+  }
+  if (plan.schemaVersion !== planVersion) throw new PlanError("INVALID_PLAN", `Effects need scene plan v${planVersion}. Run studio migrate ${plan.slug} first.`);
+  const unknown = Object.keys(parameters).filter(name => !Object.hasOwn(entry.parameters, name));
+  if (unknown.length) throw new PlanError("INVALID_PARAMETER", `${technique} has no parameter ${unknown.join(", ")}. Use ${describeParameters(entry)}.`);
+  const layerId = `${scene.id}-fx`;
+  let layer = scene.layers?.find(item => item.id === layerId);
+  if (!layer) {
+    layer = {id: layerId, kind: "adjustment", effects: []};
+    scene.layers = [...(scene.layers ?? []), layer];
+  }
+  const id = effectId(scene, technique);
+  const previous = layer.effects.find(effect => effect.id === id);
+  const effect = {id, kind: technique};
+  for (const [field, seconds] of [["startFrame", from], ["endFrame", to]]) {
+    const frame = seconds === undefined ? previous?.[field] : Math.round(Number(seconds) * plan.fps);
+    if (frame !== undefined) effect[field] = frame;
+  }
+  effect.parameters = {...exampleParameters(entry), ...previous?.parameters, ...parameters};
+  layer.effects = previous ? layer.effects.map(item => item === previous ? effect : item) : [...layer.effects, effect];
+  try { validatePlan(plan); } catch (error) {
+    if (error.code === "INVALID_PARAMETER") error.message += `. Use ${describeParameters(entry)}.`;
+    if (error.code === "INVALID_TIMING") error.message += `. Use --from/--to seconds within 0~${scene.frames / plan.fps}.`;
+    throw error;
+  }
+  return plan;
+}
 
 function atomicJSON(file, value) {
   const temp = `${file}.${randomUUID()}.tmp`;
@@ -139,8 +205,7 @@ export function editScene(project, number, {seconds, addSeconds, technique, comp
       scene.frames = seconds !== undefined ? delta : scene.frames + delta;
       if (!Number.isSafeInteger(scene.frames) || scene.frames < 1) throw new Error("장면 길이는 한 프레임 이상이어야 합니다.");
     }
-    if (technique === "default") delete scene.technique;
-    else if (technique !== undefined) scene.technique = technique;
+    if (technique !== undefined) applyTechnique(plan, number, {technique});
     return plan;
   }, compare ? (before, after, context) => compareScene(before, after, context, number) : undefined);
 }
