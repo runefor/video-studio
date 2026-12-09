@@ -6,7 +6,7 @@ Turn a short brief into a storyboard and export it as an MP4. Video Studio rende
 
 ## Quickstart
 
-From an authorized checkout, install Node.js 22 or later and make `ffmpeg` and `ffprobe` available on PATH. Use a build with `drawtext`, `perspective`, `libx264` and AAC support. Install a Korean font or set `VIDEO_STUDIO_FONT` to the absolute path of a compatible local font file.
+From an authorized checkout, install Node.js 22 or later and make `ffmpeg` and `ffprobe` available on PATH. Use a build with `drawtext`, `perspective`, `libx264` and AAC support. On macOS that is Homebrew `ffmpeg-full`, not `ffmpeg`. Install a Korean font or set `VIDEO_STUDIO_FONT` to the absolute path of a compatible local font file.
 
 ```sh
 npm ci
