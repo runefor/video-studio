@@ -4,6 +4,8 @@ import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameS
 import { dirname, join, resolve } from "node:path";
 
 import { cameraEase, cameraPose } from "../src/prompt/camera.mjs";
+import { effectSeed, random, scanSpacing } from "../src/effects/cinematic.mjs";
+import { effectParameters } from "../src/prompt/techniques.mjs";
 import { validateCopy, validatePlan } from "../src/prompt/plan.mjs";
 import { checkLocalAssets } from "./local-assets.mjs";
 import { preflightRender, verifyMp4Profile, verifyVideoExport } from "./render-preflight.mjs";
@@ -119,6 +121,55 @@ function cameraWindow(technique, frames) {
   return `perspective=x0=${left}:y0=${top}:x1=${right}:y1=${top}:x2=${left}:y2=${bottom}:x3=${right}:y3=${bottom}:sense=source:eval=frame`;
 }
 
+// The expressions below mirror scanBand/scanLine and glassCenter/glassOffset/
+// glassHighlight in src/effects/cinematic.mjs; the parity test decodes both.
+export function scanFilter(p, time, enable, label, w, h) {
+  const vertical = p.direction === "down" || p.direction === "up";
+  const length = vertical ? h : w;
+  const index = vertical ? "Y" : "X";
+  const u = `((${index}+0.5)/${length})`;
+  const along = p.direction === "up" || p.direction === "left" ? `(1-${u})` : u;
+  const phase = `(${time}/${p.period})`;
+  const d = `(${along}-(${-2 * p.width}+${1 + 4 * p.width}*(${phase}-floor(${phase}))))`;
+  const band = `clip(${p.intensity}*(0.5*exp(-pow(${d}/${p.width},2))+0.5*exp(-pow(${d}/${0.12 * p.width},2))+lt(${d},0)*0.35*exp(${d}/${4 * p.width})),0,1)`;
+  const line = `eq(mod(${index},${scanSpacing(length)}),0)*${p.lines * 0.35}`;
+  // One straight-alpha layer equals a black scanline under the colored band.
+  const alpha = `(1-(1-${line})*(1-st(0,${band})))`;
+  const channel = value => `'st(1,${alpha});if(gt(ld(1),0),${value}*ld(0)/ld(1),0)'`;
+  const [red, green, blue] = [1, 3, 5].map(i => parseInt(p.color.slice(i, i + 2), 16));
+  return `split[${label}a][${label}b];[${label}b]scale=${vertical ? `2:${h}` : `${w}:2`},format=rgba,` +
+    `geq=r=${channel(red)}:g=${channel(green)}:b=${channel(blue)}:a='255*${alpha.replace("st(0,", "(")}',` +
+    `scale=${w}:${h}[${label}c];[${label}a][${label}c]overlay=format=gbrp:${enable}`;
+}
+
+// The lens maps and highlight are computed once in lens coordinates, then moved
+// each frame by overlay onto a neutral map, like the HyperFrames lens element.
+export function glassFilter(p, start, fps, enable, label, w, h, seed) {
+  const radius = Math.round(p.radius * Math.min(w, h));
+  const size = 2 * radius;
+  // Overlay counts n from 1 on current FFmpeg; the timestamp is exact here.
+  const phase = `(${2 * Math.PI}*(t-${start / fps})/${p.period})`;
+  const x = `floor(${w}*(0.5+${p.travel * 0.32}*sin(${phase}+${2 * Math.PI * random(seed, 30)}))-${radius}+0.5)`;
+  const y = `floor(${h}*(0.5+${p.travel * 0.22}*sin(2*${phase}+${2 * Math.PI * random(seed, 31)}))-${radius}+0.5)`;
+  const place = `x='${x}':y='${y}':eval=frame:format=gbrp`;
+  // ld(0), ld(1): pixel center relative to the lens center; ld(2): radius ratio.
+  const lens = `st(0,X+0.5-${radius});st(1,Y+0.5-${radius});st(2,hypot(ld(0),ld(1))/${radius});`;
+  const map = axis => `'${lens}clip(floor(128.5-ld(${axis})*clip((1-ld(2))/0.04,0,1)*${p.strength}*(0.12+0.6*pow(ld(2),4))),0,255)'`;
+  const lit = `clip((-ld(0)-ld(1))/(${Math.SQRT2 * radius}*max(ld(2),0.000001)),0,1)`;
+  const shine = `'${lens}floor(0.5+255*lt(ld(2),1)*clip(${p.highlight}*(exp(-pow((ld(2)-0.94)/0.045,2))*(0.35+0.65*${lit})+` +
+    `0.18*exp(-(pow(ld(0)/${radius}+0.35,2)+pow(ld(1)/${radius}+0.45,2))/0.04)),0,1))'`;
+  const once = `trim=end_frame=1,scale=${size}:${size}`;
+  const [main, ...rest] = ["a", "b", "c", "d", "e", "f"].map(name => `[${label}${name}]`);
+  const [mapX, mapY, shineSource, flatX, flatY] = rest;
+  return `format=gbrp,split=6${main}${rest.join("")};` +
+    `${mapX}${once},geq=r=${map(0)}:g=${map(0)}:b=${map(0)}:a=255[${label}mx];` +
+    `${mapY}${once},geq=r=${map(1)}:g=${map(1)}:b=${map(1)}:a=255[${label}my];` +
+    `${flatX}lutrgb=r=128:g=128:b=128[${label}nx];[${label}nx][${label}mx]overlay=${place}[${label}x];` +
+    `${flatY}lutrgb=r=128:g=128:b=128[${label}ny];[${label}ny][${label}my]overlay=${place}[${label}y];` +
+    `${shineSource}${once},format=rgba,geq=r=255:g=255:b=255:a=${shine}[${label}h];` +
+    `${main}[${label}x][${label}y]displace=edge=smear:${enable}[${label}z];[${label}z][${label}h]overlay=${place}:${enable}`;
+}
+
 function stillInput(file) {
   const image2 = /\.(?:jpe?g|jfif|png|webp|bmp|tiff?|ppm)$/i.test(file);
   return ["-protocol_whitelist", "file,pipe", ...(image2 ? ["-f", "image2", "-pattern_type", "none"] : []), "-i", file];
@@ -150,19 +201,25 @@ function sceneVideo({ cwd, scene, plan, copy, assetsDir, w, h, index, fonts, sho
       : [`scale=${even(w * 1.10)}:${even(h * 1.10)}:flags=bicubic`, `crop=${w}:${h}:x='(iw-ow)*${drift}':y='(ih-oh)*(1-${drift})'`];
   }
   if (scene.technique && scene.technique !== "locked") filters.push(cameraWindow(scene.technique, scene.frames));
-  for (const layer of scene.layers ?? []) {
-    for (const effect of layer.effects) {
-      switch (effect.kind) {
-        case "tint": {
-          const {color, opacity} = effect.parameters;
-          const start = effect.startFrame ?? 0;
-          const end = effect.endFrame ?? scene.frames;
-          filters.push(`drawbox=color=0x${color.slice(1)}@${opacity}:t=fill:enable='gte(n,${start})*lt(n,${end})'`);
-          break;
-        }
-        default:
-          throw new Error(`No FFmpeg adapter for effect ${effect.kind}`);
+  for (const [i, effect] of (scene.layers ?? []).flatMap(layer => layer.effects ?? []).entries()) {
+    const start = effect.startFrame ?? 0;
+    const end = effect.endFrame ?? scene.frames;
+    const enable = `enable='gte(n,${start})*lt(n,${end})'`;
+    const time = `((N-${start})/${plan.fps})`;
+    switch (effect.kind) {
+      case "tint": {
+        const {color, opacity} = effect.parameters;
+        filters.push(`drawbox=color=0x${color.slice(1)}@${opacity}:t=fill:${enable}`);
+        break;
       }
+      case "optical-scan":
+        filters.push(scanFilter(effectParameters(effect), time, enable, `fx${i}`, w, h));
+        break;
+      case "liquid-glass":
+        filters.push(glassFilter(effectParameters(effect), start, plan.fps, enable, `fx${i}`, w, h, effectSeed(plan.seed, effect.id)));
+        break;
+      default:
+        throw new Error(`No FFmpeg adapter for effect ${effect.kind}`);
     }
   }
   const blocks = showText ? sceneTextLayout(scene, copy, plan.style, w, h) : [];

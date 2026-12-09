@@ -72,7 +72,7 @@ function checkEffect(effect, ids, frames, label) {
       start < 0 || end <= start || end > frames) {
     throw new PlanError("INVALID_TIMING", `${label} needs 0 <= startFrame < endFrame <= ${frames}`);
   }
-  checkParameters(effect.parameters, entry.parameters, `${label}.parameters`);
+  checkParameters(effect.parameters === undefined ? {} : effect.parameters, entry.parameters, `${label}.parameters`);
 }
 
 function checkParameters(values, rules, label) {

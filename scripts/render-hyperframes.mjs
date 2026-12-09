@@ -14,6 +14,8 @@ import { heroModels, motionHeroBackend } from "../src/prompt/hero-models.mjs";
 import { loadHeroAsset } from "./hero-assets.mjs";
 import { heroRuntimeFiles, heroScript } from "./hyperframes-hero-assets.mjs";
 import { resolveModelLayer } from "../src/hero3d/scene-presets.mjs";
+import { effectSeed } from "../src/effects/cinematic.mjs";
+import { effectParameters } from "../src/prompt/techniques.mjs";
 
 const colors = {
   cinema: ["#10171c", "#fff4dd", "#a98159"],
@@ -49,6 +51,7 @@ function documentFor({plan, copy, files, metadata, quality, useMotion}) {
   const seconds = durationInFrames / fps;
   const cameraTweens = [];
   const heroScenes = [];
+  const effects = [];
   let frames = 0;
   const clips = plan.scenes.map(({title, body, frames: count, image, video, technique, layers, captions}, i) => {
     const startFrame = frames;
@@ -78,13 +81,21 @@ function documentFor({plan, copy, files, metadata, quality, useMotion}) {
       heroScenes.push({canvas: id, start: startFrame, frames: count, ...resolveModelLayer(model),
         ...(model.asset && {asset: files.get("model:" + model.asset).name, manifestSha256: model.manifest?.sha256})});
     }
+    // Adjustment effects paint above the background and below the copy.
+    const overlays = (layers ?? []).flatMap(layer => layer.effects ?? []).map((effect, j) => {
+      const element = `fx-${i}-${j}`;
+      effects.push({element, kind: effect.kind, params: effectParameters(effect), seed: effectSeed(plan.seed, effect.id),
+        sceneStart: startFrame, startFrame: effect.startFrame ?? 0, endFrame: effect.endFrame ?? count});
+      return effect.kind === "liquid-glass" ? `<div id="${element}" style="position:absolute;left:0;top:0;overflow:hidden"></div>` :
+        `<canvas id="${element}" width="${width}" height="${height}" style="position:absolute;inset:0;width:100%;height:100%"></canvas>`;
+    }).join("");
     const subtitles = (captions ?? []).map(({key, startFrame: cueStart, endFrame}, j) => {
       const {size, text} = captionLayout(copy[key], width, height);
       return `<div id="caption-${i}-${j}" class="clip subtitle" data-track-kind="captions" data-track-index="5" data-start="${(startFrame + cueStart) / fps}" data-duration="${(endFrame - cueStart) / fps}" style="font-size:${size}px"><span>${escapeText(text)}</span></div>`;
     }).join("\n");
     return `${media}
 <section id="scene-${i}" ${timing} data-track-index="1" data-track-kind="graphics" data-media="${Boolean(path)}"${path && !title && !body ? ' style="background:transparent"' : ""}>
-  ${shape}${canvas}
+  ${shape}${canvas}${overlays}
   <div class="words">${title ? `<h1 style="font-size:${titleSize}px">${escapeText(copy[title])}</h1>` : ""}
   ${body ? `<p style="font-size:${bodySize}px">${escapeText(copy[body])}</p>` : ""}</div>
 </section>
@@ -127,7 +138,13 @@ document.querySelectorAll("section.clip").forEach(scene => {
 timeline.to({}, {duration:${seconds}}, 0);
 window.__timelines = window.__timelines || {};
 window.__timelines.main = timeline;
-</script>${heroScript(heroScenes, metadata, {seed: plan.seed, quality, useMotion})}</body></html>`;
+</script>${heroScript(heroScenes, metadata, {seed: plan.seed, quality, useMotion})}${effects.length ? `<script>
+window.__hf = window.__hf || {};
+window.__hf.buildReady = window.__hf.buildReady || {};
+window.__hf.buildReady.studioEffects = import("./assets/cinematic-effects.mjs")
+  .then(module => module.installCinematicEffects(${JSON.stringify({effects, fps, width, height})}));
+window.__hf.buildReady.studioEffects.catch(() => {});
+</script>` : ""}</body></html>`;
 }
 
 // Reusing the same generated project preserves edits made in the preview. A new
@@ -146,7 +163,9 @@ async function snapshot(plan, copy, assetsDir, quality) {
   try {
     const assets = join(staging, "assets");
     await mkdir(assets);
-    const files = [...media.values(), ...hyperframesAssets(plan.style), ...(heroModels(plan).length ? heroRuntimeFiles(useMotion) : [])];
+    const files = [...media.values(), ...hyperframesAssets(plan.style), ...(heroModels(plan).length ? heroRuntimeFiles(useMotion) : []),
+      ...(plan.scenes.some(scene => scene.layers?.some(layer => layer.effects?.length)) ?
+        [{name: "cinematic-effects.mjs", source: new URL("../src/effects/cinematic.mjs", import.meta.url)}] : [])];
     const hash = createHash("sha256").update(html);
     for (const {source, name, data} of files) {
       const file = join(assets, name);

@@ -31,7 +31,7 @@ A `model` layer can describe a local asset or a procedural scene preset, along w
 
 ### Technique discovery and A/B selection
 
-`guide` builds its catalogue from the same registry. Each executable card shows its category (camera, lighting, material, VFX or 3D), parameter rules, supported engines, provenance, render cost and an `apply` example. Missing parameters take the rule's `example` or `default`, a mid-range number or a neutral colour. Every FFmpeg-executable entry also gets a local synthetic clip; effects start 0.6 seconds in so the clip shows the frame before and after. An entry can declare `category` and `provenance`; without them the guide uses `camera` or `vfx` and the in-repository implementation. The Hero3D model layer is listed as the 3D card. Scene presets and spatial camera tracks are also 3D cards, with a model-layer snippet instead of an `apply` command. No material technique is executable yet.
+`guide` builds its catalogue from the same registry. Each executable card shows its category (camera, lighting, material, VFX or 3D), parameter rules, supported engines, provenance, render cost and an `apply` example. Missing parameters take the rule's `example` or `default`, a mid-range number or a neutral colour. Every FFmpeg-executable entry also gets a local synthetic clip; effects start 0.6 seconds in so the clip shows the frame before and after. An entry can declare `category` and `provenance`; without them the guide uses `camera` or `vfx` and the in-repository implementation. The Hero3D model layer is listed as the 3D card. Scene presets and spatial camera tracks are also 3D cards, with a model-layer snippet instead of an `apply` command. `liquid-glass` is the executable material card.
 
 `apply <slug> <scene> <effect>` keeps one slot per effect kind in a `<scene-id>-fx` adjustment layer, so applying it again replaces that slot and keeps unspecified parameters. `--from` and `--to` are scene-local seconds rounded to frames. `compare --scene <n> --technique <id>` renders A (current plan) and B (that single change) from the start of the changed interval with the full export's audio at that point. The choice manifest records the change. Its keys hash the plan (including the seed), the copy, media metadata and a renderer fingerprint of the FFmpeg version output, the adapter sources and `VIDEO_STUDIO_FONT`. A mismatch blocks `choose`. Guide clips use the same fingerprint as their cache key. `undo` reverts an `apply` or a choice.
 
@@ -60,6 +60,43 @@ To try the executable background tint, add this layer to a v1 scene that has at 
 To contribute a related technique, such as an exposure adjustment, add its stable ID, bounded parameter rules and supported engines to [techniques.mjs](../src/prompt/techniques.mjs). Implement the effect only in the listed adapters, map the same frame window in each implementation, and test both the decoded frames and unsupported-engine rejection. For a camera technique, use `push-in` in [camera.mjs](../src/prompt/camera.mjs) as the starting point.
 
 Use synthetic fixtures with [technique tests](../scripts/techniques.test.mjs) and the [local smoke checks](local-verification.md). Verify the rendered output for each engine you claim to support. Keep the source and attributions for any dependency or vendored asset in [NOTICE.md](../NOTICE.md).
+
+### Cinematic effects
+
+Four seeded effects use the same adjustment layer. Their parameters are optional. An explicit value overrides the selected `preset`, which overrides the default. `apply` writes only the parameters you pass for these effects, so `--param preset=storm` stays effective. `techniques --engine <engine>` lists the bounds, presets, `space` and engines.
+
+| Kind | Space | Engines | Presets | What it draws |
+| --- | --- | --- | --- | --- |
+| `rain` | screen | HyperFrames | `drizzle`, `storm` | Drops accumulate on the lens over `buildUp` seconds. Large drops can run down with a trail and beads. Thin streaks fall at three pseudo-depths. |
+| `liquid-glass` | screen | FFmpeg, HyperFrames | `lens`, `bubble` | A circular lens on a Lissajous path magnifies the image beneath, bends it strongly near the rim and adds a rim highlight. |
+| `optical-scan` | screen | FFmpeg, HyperFrames | `sweep`, `scanner` | A colored band with a bright core and trailing glow sweeps in `direction` once per `period`, over optional dark scanlines. |
+| `snow` | world | HyperFrames | `flurry`, `blizzard` | Flakes fill a projected volume seen by a static camera. Depth sets fall speed, size and defocus around the `focus` plane. |
+
+```json
+{"id": "weather", "kind": "adjustment", "effects": [
+  {"id": "window-rain", "kind": "rain", "parameters": {"preset": "storm", "wind": -0.2}}
+]}
+```
+
+A screen-space effect lives on the image plane and ignores the scene's camera move. Snow is a world-space volume, but only relative to its own fixed camera. It does not follow the camera technique or a Hero3D model. These effects are stylized and are not physical simulations. Drops do not merge or refract the image, a drip follows a fixed acceleration curve, and the lens uses an authored offset profile rather than optics.
+
+[cinematic.mjs](../src/effects/cinematic.mjs) samples each effect as a pure function of the effect-local time `(frame - startFrame) / fps`, a seed mixed from the plan seed and the effect ID, and the resolved parameters. It uses no clock, `Math.random` or state between frames, so repeated and shuffled seeks produce the same frame. Renaming an effect changes its random stream. Positions are normalized and sizes scale with the short edge, so previews keep the same composition. HyperFrames serves the module unchanged and draws rain, snow and scans on a canvas from `hf-seek`. The lens is an element with a Chromium-only `backdrop-filter` SVG displacement map, generated once at setup and awaited through `buildReady`. FFmpeg evaluates the same scan and lens formulas with `geq`. It computes the lens displacement maps and highlight once, moves them with `overlay` and applies them with `displace`. Both engines place the lens on whole pixels. The FFmpeg path converts the scene to planar RGB before compositing. On the synthetic checkerboard used for the timings below, the HyperFrames and FFmpeg exports match at 42.3 dB average PSNR for the lens and 43.8 dB for the scan. The same scene without effects matches at 44.4 dB. Chromium samples the displacement map bilinearly, which accounts for most of the remaining lens difference at hard edges. Rain and snow need many antialiased particles, so they have no FFmpeg adapter, and preflight names HyperFrames as the eligible engine.
+
+`node --test scripts/cinematic-effects.test.mjs` checks the registry, parameter rejection and engine errors. It samples every preset in order and shuffled orders, checks for finite values, and decodes FFmpeg output to compare it with the JavaScript formulas and the frame window. Set `STUDIO_VERIFY_EFFECTS=1` and a local browser path to also render all four effects through HyperFrames, decode the MP4, and compare canvas pixels after shuffled `hf-seek` events.
+
+Results from 2026-12-10 on Windows 11 Pro build 26300, AMD Ryzen 5 7500F, 32 GB RAM, NVIDIA GeForce RTX 5060 Ti, Node.js 26.12.1, FFmpeg 8.1.1 (Gyan full build), HyperFrames 0.9.106 with four capture workers and hardware GPU, and Chrome 158.0.8127.108. Each export is one 90-frame 1920×1080 scene at 30 fps over a synthetic PNG with default parameters. Wall time covers `studio render`, including engine startup, over two runs per row in each of up to three sessions. The FFmpeg lens range covers only the two sessions after its rewrite. Other agents were rendering on the same machine, so HyperFrames times vary widely and differences below about 20 seconds are noise. Draw time is the median and 95th percentile of one `hf-seek` call per frame in headless Chrome at 1920×1080, over 120 seeks.
+
+| Effect | FFmpeg export | HyperFrames export | HyperFrames draw per frame |
+| --- | --- | --- | --- |
+| none (baseline) | 0.5–0.6 s | 17.1–40.8 s | n/a |
+| `rain` | unsupported | 17.2–38.8 s | 7.2 ms, p95 10.3 ms |
+| `liquid-glass` | 1.4–3.7 s | 19.6–37.4 s | 0.0 ms in script; the compositor applies the displacement during capture and was not timed separately |
+| `optical-scan` | 2.2–3.6 s | 15.4–67.6 s | 2.7 ms, p95 3.6 ms |
+| `snow` | unsupported | 14.9–25.3 s | 7.9 ms, p95 11.2 ms |
+
+One HyperFrames snow render failed under that load, which ended the second session. Snow renders passed in the first and third sessions. The first FFmpeg lens adapter evaluated full displacement maps for every frame and took about 40 seconds. Computing the maps once and moving them brought this down to the times shown.
+
+All four effects are original Studio code and procedural, with no textures, models or third-party shaders. The MengTo/Skills and Exuvia references in [NOTICE.md](../NOTICE.md) were not used as sources.
 
 ## Hero3D in HyperFrames
 

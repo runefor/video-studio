@@ -51,6 +51,10 @@ After `npm ci`, provide the local Chrome or Chromium path as above and set `STUD
 
 Once the [private Motion SDK archive](architecture.md#use-motion-core-for-hero3d-frame-capture) is available locally, also set `STUDIO_VERIFY_MOTION=1` to run the same render and seek checks through the Motion capture path. The archive is optional in the public repository's default CI.
 
+### Optional cinematic effects render
+
+With the same browser path, set `STUDIO_VERIFY_EFFECTS=1` before running `node --test scripts/cinematic-effects.test.mjs`. It renders rain, liquid glass, optical scan and snow through HyperFrames, checks the decoded frames, and compares canvas pixels after shuffled seeks. The FFmpeg effect checks in the same file run by default. See [cinematic effects](architecture.md#cinematic-effects).
+
 ## Visual regression and benchmark
 
 `npm test` includes [visual-regression.test.mjs](../scripts/visual-regression.test.mjs), which needs FFmpeg and ffprobe on PATH and no GPU or browser. Without them its render tests are skipped. It renders synthetic FFmpeg fixtures and checks:
