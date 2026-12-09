@@ -45,7 +45,29 @@ Once the [private Motion SDK archive](architecture.md#use-motion-core-for-hero3d
 
 ## Repository checks
 
-The [onboarding workflow](../.github/workflows/onboarding.yml) runs artifact-path and redacted secret checks, then installs the locked dependencies and verifies a synthetic FFmpeg export on Ubuntu. See the [privacy boundary](privacy.md) for what these checks cover.
+The [onboarding workflow](../.github/workflows/onboarding.yml) runs artifact-path and redacted secret checks, then runs `npm run ci:local`. See the [privacy boundary](privacy.md) for what these checks cover.
+
+### Hosted CI policy
+
+| Event | Jobs | Purpose |
+| --- | --- | --- |
+| Pull request, any base | Privacy, then the synthetic FFmpeg starter on Ubuntu 24.04 | Light gate for every update. A newer push to the same pull request cancels the older run. |
+| Pull request that changes only top-level Markdown, `LICENSE`, `docs/` or GitHub templates | Privacy | The render job is skipped and reported as skipped, never left pending. |
+| Push to `main` (the release merge) | Privacy, then `ci:local --engine hyperframes` on Ubuntu 24.04, Windows Server 2025 and macOS 15 | Full check, once per merge. Rulesets admit changes to `main` only through the release pull request, so no direct push duplicates it. |
+| Manual `workflow_dispatch` on any branch | Same as a push to `main` | Explicit run of the full check, for example before promoting a risky change. |
+| Push to `develop` or a work branch | None | The pull request run already covered the same commit. |
+
+Each job has a timeout. npm downloads are cached by `package-lock.json` and the Gitleaks binary is cached by version. Main and manual runs are never cancelled. The only required status check is the separate *Main release source* check, so skipped jobs cannot block a merge. The workflow uses GitHub-hosted runners only. Self-hosted runners would run untrusted pull request code on the owner's hardware and are not used.
+
+There is no separate release or deployment workflow. The full run on the `main` merge commit is the release evidence. If it fails, GitHub notifies the person who merged. Revert the merge on a branch from `develop` (`git revert -m 1 <merge-commit>`), merge it into `develop`, and promote it through the usual release pull request. The next full run must pass.
+
+Measured on GitHub-hosted runners in December 2026 (wall time per job, before → after this policy):
+
+| Event | Before | After |
+| --- | --- | --- |
+| Work pull request update | Privacy ~50 s + Ubuntu starter ~75 s | Privacy ~20 s with cached Gitleaks + Ubuntu starter ~70 s |
+| Merge into `develop` | Repeated the pull request run on push | None |
+| Release merge into `main` | Ubuntu FFmpeg only, also repeated from the release pull request | Three-OS FFmpeg and HyperFrames, once |
 
 ## Studio workflow contracts
 

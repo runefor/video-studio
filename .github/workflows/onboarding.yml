@@ -87,7 +87,10 @@ jobs:
           sudo apt-get install -y ffmpeg fonts-noto-cjk
       - name: Install FFmpeg
         if: runner.os == 'macOS'
-        run: brew install ffmpeg
+        # Homebrew's core ffmpeg omits drawtext; ffmpeg-full is keg-only.
+        run: |
+          brew install ffmpeg-full
+          echo "$(brew --prefix ffmpeg-full)/bin" >> "$GITHUB_PATH"
       - name: Install FFmpeg
         if: runner.os == 'Windows'
         run: choco install ffmpeg -y --no-progress
