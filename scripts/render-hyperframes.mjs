@@ -9,6 +9,7 @@ import { hyperframesAssets, runHyperframes, runHyperframesJob } from "./engine.m
 import { checkLocalAssets } from "./local-assets.mjs";
 import { preflightRender, verifyMp4Profile, verifyVideoExport } from "./render-preflight.mjs";
 import { PlanError } from "../src/prompt/scene-schema.mjs";
+import { renderTiers } from "../src/prompt/render-contract.mjs";
 import { heroModels, motionHeroBackend } from "../src/prompt/hero-models.mjs";
 import { loadHeroAsset } from "./hero-assets.mjs";
 import { heroRuntimeFiles, heroScript } from "./hyperframes-hero-assets.mjs";
@@ -185,8 +186,9 @@ export async function renderHyperframes({plan, copy, assetsDir, output, preview 
     const staging = await mkdtemp(join(dirname(resolve(output)), ".hero-render-"));
     try {
       const file = join(staging, "result.mp4");
-      await runHyperframesJob(["render", dir, "--fps", String(plan.fps), "--output", file, "--workers", "1",
-        "--no-best-effort", "--browser-timeout", "30", "--player-ready-timeout", "30000", "--protocol-timeout", "30000"]);
+      const {workers, jobMs} = renderTiers.export;
+      await runHyperframesJob(["render", dir, "--fps", String(plan.fps), "--output", file, "--workers", String(workers),
+        "--no-best-effort", "--browser-timeout", "30", "--player-ready-timeout", "30000", "--protocol-timeout", "30000"], {timeoutMs: jobMs});
       const metadata = validatePlan(plan);
       verifyVideoExport(file, metadata);
       if (plan.narrationSync) {

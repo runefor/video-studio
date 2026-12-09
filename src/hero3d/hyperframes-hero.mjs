@@ -36,7 +36,7 @@ async function completeDraw(gl, signal) {
   }
 }
 
-export function installHeroLayers({scenes, fps, width, height, seed, quality}, createHero, bindMotionCapture) {
+export function installHeroLayers({scenes, fps, width, height, seed, quality, setupMs, frameMs}, createHero, bindMotionCapture) {
   const controller = new AbortController();
   const layers = scenes.map(scene => {
     const target = globalThis.document.getElementById(scene.canvas);
@@ -44,7 +44,7 @@ export function installHeroLayers({scenes, fps, width, height, seed, quality}, c
     canvas.addEventListener("webglcontextlost", () => {
       controller.abort(new HeroFrameError("DEVICE_LOST", "Hero3D WebGL context was lost"));
     }, {signal: controller.signal});
-    const stage = createFrameLifecycle({fps, width, height, seed, quality, signal: controller.signal},
+    const stage = createFrameLifecycle({fps, width, height, seed, quality, setupMs, frameMs, signal: controller.signal},
       async ({viewport, signal}) => {
         const response = await fetch(localAsset(scene.asset), {signal, redirect: "error"});
         if (!response.ok) throw new HeroFrameError("MISSING_ASSET", `Cannot load staged GLB for ${scene.canvas}: HTTP ${response.status}`);
