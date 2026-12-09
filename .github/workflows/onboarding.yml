@@ -1,18 +1,28 @@
 name: Onboarding
 
+# Pull requests run the light Ubuntu gate. A merge to main runs the full three-OS check once.
+# workflow_dispatch runs the full check on demand. See docs/local-verification.md#hosted-ci-policy.
 on:
   pull_request:
   push:
-    branches: [main, develop]
+    branches: [main]
+  workflow_dispatch:
 
 permissions:
   contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  # Only superseded pull request runs are cancelled. Main and manual runs always finish.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   privacy:
     name: Privacy
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    outputs:
+      code: ${{ steps.changes.outputs.code }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -24,16 +34,43 @@ jobs:
           package-manager-cache: false
       - name: Check tracked paths
         run: node scripts/check-private-files.mjs --redact-paths
+      - name: Restore Gitleaks
+        id: gitleaks
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/go/bin/gitleaks
+          key: gitleaks-v8.30.0-${{ runner.os }}-${{ runner.arch }}
+      - name: Install Gitleaks
+        if: steps.gitleaks.outputs.cache-hit != 'true'
+        run: go install github.com/zricethezav/gitleaks/v8@v8.30.0
       - name: Scan commit history for secrets
+        run: ~/go/bin/gitleaks git --redact=100 --no-banner --log-opts=HEAD .
+      - name: Detect code changes
+        id: changes
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
-          go install github.com/zricethezav/gitleaks/v8@v8.30.0
-          "$(go env GOPATH)/bin/gitleaks" git --redact=100 --no-banner --log-opts=HEAD .
+          code=true
+          # Pull requests that only touch top-level Markdown, docs/ or GitHub templates skip the render job.
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]] &&
+             ! git diff --name-only "$BASE_SHA...$HEAD_SHA" |
+               grep -qvE '^([^/]+\.md|LICENSE|docs/.*|\.github/(ISSUE_TEMPLATE/.*|pull_request_template\.md))$'; then
+            code=false
+          fi
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+          echo "Run synthetic starter: $code"
 
   starter:
-    name: Synthetic FFmpeg starter
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    name: Synthetic starter (${{ matrix.os }})
     needs: privacy
+    if: needs.privacy.outputs.code == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-24.04"]' || '["ubuntu-24.04","windows-2025","macos-15"]') }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -41,10 +78,30 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 24
-          package-manager-cache: false
+          cache: npm
+          cache-dependency-path: package-lock.json
       - name: Install FFmpeg and Korean fonts
+        if: runner.os == 'Linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y ffmpeg fonts-noto-cjk
+      - name: Install FFmpeg
+        if: runner.os == 'macOS'
+        run: brew install ffmpeg
+      - name: Install FFmpeg
+        if: runner.os == 'Windows'
+        run: choco install ffmpeg -y --no-progress
+      - name: Use the runner's Chrome for HyperFrames
+        if: github.event_name != 'pull_request'
+        shell: bash
+        run: |
+          case "$RUNNER_OS" in
+            Linux) browser="$(command -v google-chrome)" ;;
+            macOS) browser="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" ;;
+            Windows) browser='C:\Program Files\Google\Chrome\Application\chrome.exe' ;;
+          esac
+          echo "HYPERFRAMES_BROWSER_PATH=$browser" >> "$GITHUB_ENV"
+          echo "CI_ENGINES=--engine hyperframes" >> "$GITHUB_ENV"
       - name: Install, verify and render
-        run: npm run ci:local
+        shell: bash
+        run: npm run ci:local -- $CI_ENGINES
