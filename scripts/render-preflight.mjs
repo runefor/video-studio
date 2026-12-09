@@ -35,7 +35,7 @@ function browserVersion() {
   return probe(browser, ["--version"])?.match(/\d+(?:\.\d+)+/)?.[0];
 }
 
-function inspectTool(name) {
+export function inspectTool(name) {
   switch (name) {
     case "motion":
       return loadMotionCore().version;
