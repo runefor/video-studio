@@ -81,7 +81,7 @@ Put a self-contained GLB under `public/<slug>/`. Add a model layer to a v1 scene
 
 The adapter reads static, opaque GLB 2.0 with one embedded buffer through the ordinary three.js glTF loader. Each primitive must be a triangle list with exactly `POSITION` and `NORMAL`. Authored normals are used as written, so split normals keep hard edges and smooth groups stay smooth. Several material slots become several primitives, each with its own `pbrMetallicRoughness` base color, metallic and roughness factors and an optional emissive factor.
 
-The following fail with `UNSUPPORTED_MODEL` before capture instead of rendering differently: images and textures (and with them texture color spaces, normal maps and UV seams), `TEXCOORD_n`, `TANGENT`, `COLOR_n` and any other attribute, missing normals, non-triangle modes, `BLEND` or `MASK` alpha, skins, morph targets, animations, any `extensions` and external URIs. Render textured or skinned assets to a local image or video, or use the asset manifest path in [#12](https://github.com/runefor/video-studio/issues/12) once it exists.
+The following fail with `UNSUPPORTED_MODEL` before capture instead of rendering differently: images and textures (and with them texture color spaces, normal maps and UV seams), `TANGENT`, `COLOR_n` and any other attribute except unused `TEXCOORD_n` sets, missing normals, non-triangle modes, `BLEND` or `MASK` alpha, skins, morph targets, animations, any `extensions` and external URIs. Render textured or skinned assets to a local image or video, or prerender them.
 
 ### Import transform policy
 
