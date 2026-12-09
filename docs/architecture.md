@@ -138,7 +138,7 @@ All tracks also take `target`, `fov` and `ease`. `rotationY` still turns the lay
 | `architecture` (crane) | 180–228 | 15–19 | 31 | 362 | 1.3 / 2.6 ms |
 | `product-reveal` (rack-focus) | 2,928 | 6 | 75–77 | 25,312 | 4.7 / 6.7 ms |
 
-Draw calls and drawn triangles count every WebGL draw in a seek, including the shadow map, the per-frame light-sweep environment bake and post-processing. They were recorded by wrapping the WebGL2 draw functions in the generated composition. The four 60-frame scenes rendered through `studio render` in 30.3 s, with 28.2 s of capture (about 118 ms per frame, mostly HyperFrames screenshot capture and encoding). The two 60-frame Blender fixture scenes below rendered in 24.3 s. These figures describe this machine. Measure again on other hardware.
+Draw calls and drawn triangles count every WebGL draw in a seek, including the shadow map, the per-frame light-sweep environment bake and post-processing. They were recorded by wrapping the WebGL2 draw functions in the generated composition. The four 60-frame scenes rendered through `studio render` in 30.3 to 30.7 s over two runs, with 28.2 to 29.1 s of capture (about 118 to 121 ms per frame, mostly HyperFrames screenshot capture and encoding). The two 60-frame Blender fixture scenes below rendered in 19.9 to 24.3 s over two runs. These figures describe this machine. Measure again on other hardware.
 
 #### Keyframe contact sheets
 
