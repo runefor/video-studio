@@ -56,6 +56,16 @@ Overlays: `motion` (templates `title`, `lower-third`, `callout`, `logo-bumper`, 
 `validate/build/verify-timeline`. Voice: `voice prepare -> human review -> finalize -> verify -> bridge-edl`.
 Moved media: `diagnose-relink` (read-only). Details: that repo's `README.md` and `docs/`.
 
+Hand a finished prompt render to the editor as a clip asset (`editing.external-asset/1`, video only):
+
+```
+npm run studio -- deliver <slug> --target editing
+```
+
+It accepts silent 25 fps FFmpeg plans of at most 1500 frames, writes `asset.json` + `asset.mov` to
+`out/<slug>/delivery/`, and passes only if that repo's `motion verify-asset` does. Other plans fail
+before rendering; don't retime, transcode or strip audio to get past it.
+
 ## Which tool when
 
 | Job | Use |
@@ -64,3 +74,4 @@ Moved media: `diagnose-relink` (read-only). Details: that repo's `README.md` and
 | SFX + loudness pass on a render | `sound-effects` (`npm run sfx`) |
 | Quick reframe / platform export of a finished file | `ffmpeg-skill` |
 | Cut real footage into an editable Shotcut project | **this bridge** |
+| Hand a finished prompt render to the editor as a verified clip asset | `studio deliver --target editing` |

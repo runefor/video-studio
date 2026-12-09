@@ -11,6 +11,7 @@ Changes promoted from `develop` to `main`. Each entry links the issue that holds
 - Procedural Hero3D presets (`mechanical-hero`, `product-reveal`, `architecture`) and the spatial camera tracks orbit, dolly, crane and rack focus. A model layer's `transform` is `fit` or `physical` ([#8](https://github.com/runefor/video-studio/issues/8)).
 - Visual regression checks in `npm test`, `npm run bench`, and `preview`/`export` raster tiers ([#9](https://github.com/runefor/video-studio/issues/9)).
 - Model layers can reference an externally compiled GLB through a pinned bundle manifest (`manifest: {path, sha256}`) ([#12](https://github.com/runefor/video-studio/issues/12)).
+- `studio deliver <slug> --target editing` writes a Video Editing `editing.external-asset/1` bundle (lossless PNG MOV and sidecar) and publishes it only after Editing's own `verify-asset` passes. Unsupported plans fail before rendering, and `--no-verify` marks the result unverified ([#11](https://github.com/runefor/video-studio/issues/11)).
 - Hosted CI runs a light Ubuntu gate on pull requests and the full check on Windows, macOS and Linux once per `main` merge ([#3](https://github.com/runefor/video-studio/issues/3), [#13](https://github.com/runefor/video-studio/issues/13)).
 
 ### Migration

@@ -259,6 +259,17 @@ Preflight reports the Motion version. The SDK evaluates the rational frame clock
 
 The shared producer receipts and standalone cross-repository result delivery remain in the [cross-repository integration](https://github.com/runefor/video-studio/issues/11).
 
+## Video Editing hand-off
+
+`npm run studio -- deliver <slug> --target editing [--engine ffmpeg] [--out <dir>] [--no-verify]` hands a prompt project to the Video Editing CLI through its shipped `editing.external-asset/1` intake. Studio uses only that published profile; it does not define its own receipt format.
+
+1. **Gate before rendering.** [`requireEditingDelivery`](../src/prompt/render-contract.mjs) accepts FFmpeg plans at 25 fps (the Shotcut boundary in [AGENTS.md](../AGENTS.md)) with no `music` or `voiceover` and at most 1500 frames. The intake takes video only. Anything else fails with `UNSUPPORTED_PROFILE` or `RESOURCE_LIMIT` naming the field. Studio never retimes, transcodes or drops audio to fit. HyperFrames is refused because it only renders H.264 MP4.
+2. **Render the accepted profile.** The FFmpeg adapter renders the plan again with `editingProfile`: lossless RGB24 PNG in MOV with one 1/25 timescale tick per frame and no audio. It checks the result against that profile. The delivery never re-encodes the lossy MP4.
+3. **Write the bundle.** `--out` (default `out/<slug>/delivery/`, ignored by Git) must not exist yet. The bundle is staged next to it and holds exactly `asset.mov` and a canonical `asset.json` sidecar (`kind: "opaque"`, full-range RGB, untagged primaries and transfer). `producer` records `video-studio`, the package version, backend `ffmpeg-filtergraph`, `source_sha256` (the [renderer fingerprint](../scripts/render-ffmpeg.mjs): FFmpeg build, adapter code and `VIDEO_STUDIO_FONT`) and `job_sha256` (the exact `video.json` bytes). The profile has no licence field, and its closed schema rejects extra keys.
+4. **Verify with Editing.** With `VIDEO_EDITING_HOME` set, Studio runs `npm run vedit -- motion verify-asset <bundle> --json` on the staged bundle and publishes it only on `code: ok`. A rejection is reported with Editing's code and message, and Studio exits with Editing's exit code (for example 6 for `verification`). Without `VIDEO_EDITING_HOME`, the command stops before rendering with `unverified: set VIDEO_EDITING_HOME`. `--no-verify` publishes the bundle and reports `verified: false`.
+
+Success means the bytes satisfy Editing's intake profile. Placing the asset in a Shotcut timeline is a separate, qualified step on the Editing side.
+
 ## Add a native project
 
 Use a neutral slug and the engine layout in [AGENTS.md](../AGENTS.md). HyperFrames uses a seekable HTML timeline. Store the caption table and project media locally.
