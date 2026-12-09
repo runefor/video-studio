@@ -9,9 +9,11 @@ import { hyperframesAssets, runHyperframes, runHyperframesJob } from "./engine.m
 import { checkLocalAssets } from "./local-assets.mjs";
 import { preflightRender, verifyMp4Profile, verifyVideoExport } from "./render-preflight.mjs";
 import { PlanError } from "../src/prompt/scene-schema.mjs";
+import { renderTiers } from "../src/prompt/render-contract.mjs";
 import { heroModels, motionHeroBackend } from "../src/prompt/hero-models.mjs";
 import { loadHeroAsset } from "./hero-assets.mjs";
 import { heroRuntimeFiles, heroScript } from "./hyperframes-hero-assets.mjs";
+import { resolveModelLayer } from "../src/hero3d/scene-presets.mjs";
 import { effectSeed } from "../src/effects/cinematic.mjs";
 import { effectParameters } from "../src/prompt/techniques.mjs";
 
@@ -34,11 +36,11 @@ function sources(plan, assetsDir) {
     if (!/^\.[a-z0-9]+$/.test(ext)) throw new Error(`Media needs a filename extension: ${path}`);
     files.set(path, {source: join(assetsDir, path), name: `media-${files.size + 1}${ext}`});
   }
-  for (const layer of heroModels(plan)) {
+  for (const layer of heroModels(plan).filter(layer => layer.asset)) {
+    // Every layer is verified, including its own manifest, even when another scene already staged the same GLB.
+    const data = loadHeroAsset(layer, assetsDir, plan.slug);
     const key = "model:" + layer.asset;
-    if (!files.has(key)) {
-      files.set(key, {data: loadHeroAsset(layer, assetsDir, plan.slug), name: `model-${files.size + 1}.glb`});
-    }
+    if (!files.has(key)) files.set(key, {data, name: `model-${files.size + 1}.glb`});
   }
   return files;
 }
@@ -75,8 +77,9 @@ function documentFor({plan, copy, files, metadata, quality, useMotion}) {
     if (model) {
       const id = `hero-${i}`;
       canvas = `<canvas id="${id}" width="${width}" height="${height}" style="position:absolute;inset:0;width:100%;height:100%"></canvas>`;
-      heroScenes.push({canvas: id, start: startFrame, frames: count, asset: files.get("model:" + model.asset).name,
-        rotationY: model.rotationY ?? [0, 0]});
+      // The verified manifest digest binds compiler and contract versions into the snapshot cache key.
+      heroScenes.push({canvas: id, start: startFrame, frames: count, ...resolveModelLayer(model),
+        ...(model.asset && {asset: files.get("model:" + model.asset).name, manifestSha256: model.manifest?.sha256})});
     }
     // Adjustment effects paint above the background and below the copy.
     const overlays = (layers ?? []).flatMap(layer => layer.effects ?? []).map((effect, j) => {
@@ -203,8 +206,9 @@ export async function renderHyperframes({plan, copy, assetsDir, output, preview 
     const staging = await mkdtemp(join(dirname(resolve(output)), ".hero-render-"));
     try {
       const file = join(staging, "result.mp4");
-      await runHyperframesJob(["render", dir, "--fps", String(plan.fps), "--output", file, "--workers", "1",
-        "--no-best-effort", "--browser-timeout", "30", "--player-ready-timeout", "30000", "--protocol-timeout", "30000"]);
+      const {workers, jobMs} = renderTiers.export;
+      await runHyperframesJob(["render", dir, "--fps", String(plan.fps), "--output", file, "--workers", String(workers),
+        "--no-best-effort", "--browser-timeout", "30", "--player-ready-timeout", "30000", "--protocol-timeout", "30000"], {timeoutMs: jobMs});
       const metadata = validatePlan(plan);
       verifyVideoExport(file, metadata);
       if (plan.narrationSync) {

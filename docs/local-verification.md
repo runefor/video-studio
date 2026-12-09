@@ -24,7 +24,7 @@ HYPERFRAMES_BROWSER_PATH=/path/to/chrome \
 
 | Engine | Local requirements |
 | --- | --- |
-| FFmpeg | Node.js 22 or newer, FFmpeg and ffprobe on PATH, `drawtext` and `perspective` filters, `libx264` and AAC encoders. Windows uses installed Korean fonts or an explicit `VIDEO_STUDIO_FONT` file. On macOS/Linux the renderer can use the npm fonts after installation or a compatible system font. The regular Studio FFmpeg path works without npm dependencies when the font is available. |
+| FFmpeg | Node.js 22 or newer, FFmpeg and ffprobe on PATH, `drawtext` and `perspective` filters, `libx264` and AAC encoders. Windows uses installed Korean fonts or an explicit `VIDEO_STUDIO_FONT` file. On macOS/Linux the renderer can use the npm fonts after installation or a compatible system font. Homebrew's `ffmpeg` formula lacks `drawtext`; on macOS run `brew install ffmpeg-full` and put `$(brew --prefix ffmpeg-full)/bin` first on PATH. The regular Studio FFmpeg path works without npm dependencies when the font is available. |
 | HyperFrames | Repository-pinned HyperFrames 0.9.106, Chrome/Chromium and FFmpeg. Set `HYPERFRAMES_BROWSER_PATH` for local CI. |
 
 The same command is intended for Windows, macOS and Linux. The following runs completed on 2026-12-07 with 39 tests passed and 0 skipped.
@@ -35,11 +35,19 @@ The same command is intended for Windows, macOS and Linux. The following runs co
 | Ubuntu 24.04 x64 in WSL | 24.15.0 | Verified with FFmpeg 6.1.1-3ubuntu5 | Pending |
 | macOS | Pending native verification | Pending | Pending |
 
+The [hosted full check](#hosted-ci-policy) on 2026-12-10 ran `npm run ci:local -- --engine hyperframes` with Node.js 24.22.3: 61 tests, 59 passed and 2 opt-in browser tests skipped. Both engines exported and decoded all 30 frames on each runner.
+
+| Hosted runner | FFmpeg | Browser | FFmpeg export | HyperFrames export |
+| --- | --- | --- | --- | --- |
+| Ubuntu 24.04 x64 | Ubuntu `ffmpeg` package | Google Chrome | Verified | Verified |
+| Windows Server 2025 x64 | 9.1 Gyan essentials (Chocolatey) | Google Chrome | Verified | Verified |
+| macOS 15 arm64 | 9.1 Homebrew `ffmpeg-full` | Google Chrome | Verified | Verified |
+
 These results describe tested configurations. Record the OS, Node.js, FFmpeg and browser versions along with the engines exercised when verifying another environment.
 
 ### Optional Hero3D browser regression
 
-After `npm ci`, provide the local Chrome or Chromium path as above and set `STUDIO_VERIFY_HERO3D=1` before running `node --test scripts/hero3d-browser.test.mjs`. The test generates its own PBR GLB, renders a two-shot MP4 through the Studio CLI, checks decoded pixels, verifies repeated and reordered browser seeks, induces context loss, and opens the existing motionmaxxing 3D demo. It uses the same-backend browser pixel hash as its seek comparison, without assuming equality across different drivers or platforms.
+After `npm ci`, provide the local Chrome or Chromium path as above and set `STUDIO_VERIFY_HERO3D=1` before running `node --test scripts/hero3d-browser.test.mjs`. The test generates its own PBR GLB and a bundle v1 manifest that pins the first shot, renders a three-shot MP4 through the Studio CLI (the pinned GLB, the plain GLB and the `product-reveal` preset), checks decoded pixels, verifies repeated and reordered browser seeks, induces context loss, and opens the existing motionmaxxing 3D demo. It uses the same-backend browser pixel hash as its seek comparison, without assuming equality across different drivers or platforms.
 
 Once the [private Motion SDK archive](architecture.md#use-motion-core-for-hero3d-frame-capture) is available locally, also set `STUDIO_VERIFY_MOTION=1` to run the same render and seek checks through the Motion capture path. The archive is optional in the public repository's default CI.
 
@@ -47,9 +55,80 @@ Once the [private Motion SDK archive](architecture.md#use-motion-core-for-hero3d
 
 With the same browser path, set `STUDIO_VERIFY_EFFECTS=1` before running `node --test scripts/cinematic-effects.test.mjs`. It renders rain, liquid glass, optical scan and snow through HyperFrames, checks the decoded frames, and compares canvas pixels after shuffled seeks. The FFmpeg effect checks in the same file run by default. See [cinematic effects](architecture.md#cinematic-effects).
 
+## Visual regression and benchmark
+
+`npm test` includes [visual-regression.test.mjs](../scripts/visual-regression.test.mjs), which needs FFmpeg and ffprobe on PATH and no GPU or browser. Without them its render tests are skipped. It renders synthetic FFmpeg fixtures and checks:
+
+- 25/1 and 30/1 exports for codec, size, rate and decoded frame count, plus a one-frame export.
+- First, middle and last frames that are not black, flat or non-finite. Decoded 8-bit frames cannot hold NaN, so a NaN shading result appears as black or flat output.
+- Repeated and shuffled seeks that reproduce sequential decoding exactly, and a second render within the FFmpeg tolerance.
+- Short and truncated or damaged MP4s, which fail the export check with `INCOMPLETE_RENDER`.
+- An eight-frame contact sheet that includes the first and last frames.
+- 24000/1001 and 30000/1001, which prompt plans reject with `Use 25 or 30 for fps`. The Hero3D frame lifecycle keeps rational timing internally, and its unit tests use 30000/1001.
+
+`npm run bench` renders the same kind of synthetic fixtures through every engine and writes raw results to `out/bench/<time>/results.json`. Each fixture's MP4 and contact sheet are also saved there. These outputs are git-ignored. Do not commit them.
+
+```powershell
+$env:HYPERFRAMES_BROWSER_PATH = 'C:/Program Files/Google/Chrome/Application/chrome.exe'
+npm run bench -- --runs 2
+```
+
+| Fixture | Content |
+| --- | --- |
+| `ffmpeg-card` | 2-second 1080×1080 card, 30 fps, FFmpeg |
+| `hyperframes-card` | the same card through HyperFrames (`chromium-dom`) |
+| `hyperframes-hero3d` | two 1-second Hero3D scenes with a cut, 25 fps, using the generated PBR test GLB (`hero3d-webgl2`) |
+
+`--fixture <name>` selects fixtures. The result records the OS, CPU, memory, GPU names and driver versions (queried on Windows only and reported as `unverified` elsewhere), Node.js, FFmpeg, HyperFrames and browser versions, the backend, and the commit with a dirty flag. For HyperFrames it also records the WebGL renderer reported by the HyperFrames GPU probe and the HyperFrames stage summary. Each run records wall time, the ffprobe/decode verification time and peak memory. The peak memory value is an explicit estimate: the system-wide increase in used memory, sampled every 100 ms, so other processes affect it. A fixture whose browser or tool cannot be identified is marked `unverified` instead of failing, and its results are never inferred. Any frame issue, seek mismatch or re-render difference above the backend's tolerance fails the command.
+
+Seeks within one file must match sequential decoding exactly. Two renders of the same fixture on the same machine and backend are compared as the mean absolute RGB difference of 64×64 decoded frames, in 8-bit code values. The allowed differences are 0.5 for `ffmpeg-filtergraph`, 1.5 for `chromium-dom` and 2 for `hero3d-webgl2`. These values leave headroom for encoder and driver variation. Byte equality across GPUs is not expected.
+
+Results from 2026-12-10 on Windows 11 Pro build 26300, AMD Ryzen 5 7500F (12 threads), 31.6 GiB RAM, NVIDIA GeForce RTX 5060 Ti with driver 32.0.16.2114, Node.js 26.12.1, FFmpeg 8.1.1 (Gyan full build), HyperFrames 0.9.106 and Chrome 158.0.8127.108. HyperFrames used hardware WebGL through ANGLE Direct3D 11. Other workloads were running, so treat the memory estimates as approximate.
+
+| Fixture | Frames | Wall time, run 1 / run 2 | HyperFrames stages, run 1 / run 2 | Peak memory estimate | Frame checks |
+| --- | --- | --- | --- | --- | --- |
+| `ffmpeg-card` | 60 | 0.55 s / 0.74 s | n/a | 0.15 / 0.14 GB | no issues; seek and re-render difference 0 |
+| `hyperframes-card` | 60 | 28.0 s / 21.8 s | setup 7.3 / 6.0 s, capture 13.1 / 10.5 s, encode 0.3 / 0.5 s | 1.06 / 1.16 GB | no issues; seek and re-render difference 0 |
+| `hyperframes-hero3d` | 50 | 29.0 s / 29.0 s | setup 1.2 / 3.3 s, capture with streaming encode 18.2 / 17.0 s | 1.41 / 0.90 GB | no issues; seek and re-render difference 0 |
+
+Decoding and verification took 0.3 to 0.5 seconds per run. These numbers are offline export throughput, not interactive preview frame pacing. macOS, Linux and other GPUs have not been benchmarked and remain unverified.
+
+### Quality tiers
+
+Studio renders raster frames only. Each Hero3D frame is drawn once, at pixel ratio 1, without sample accumulation. Preflight for HyperFrames reports `rendering: "raster"` and the bounds of its two tiers:
+
+| Tier | Used by | Bounds |
+| --- | --- | --- |
+| `preview` (default for interactive work) | `studio preview` | 20-second setup and 5-second frame deadlines. A superseded frame is skipped. |
+| `export` | `studio render` | The same deadlines, plus a GPU completion fence before capture. A late frame fails the render. One worker and a 15-minute job deadline. |
+
+Path tracing is not available. A plan that sets `requirements.rendering` to anything other than `raster`, such as `"path-traced"`, fails preflight, preview and render with `UNSUPPORTED_RENDERING`. Studio does not fall back to raster. Render that shot in another tool and use the result as a scene video.
+
 ## Repository checks
 
-The [onboarding workflow](../.github/workflows/onboarding.yml) runs artifact-path and redacted secret checks, then installs the locked dependencies and verifies a synthetic FFmpeg export on Ubuntu. See the [privacy boundary](privacy.md) for what these checks cover.
+The [onboarding workflow](../.github/workflows/onboarding.yml) runs artifact-path and redacted secret checks, then runs `npm run ci:local`. See the [privacy boundary](privacy.md) for what these checks cover.
+
+### Hosted CI policy
+
+| Event | Jobs | Purpose |
+| --- | --- | --- |
+| Pull request, any base | Privacy, then the synthetic FFmpeg starter on Ubuntu 24.04 | Light gate for every update. A newer push to the same pull request cancels the older run. |
+| Pull request that changes only top-level Markdown, `LICENSE`, `docs/` or GitHub templates | Privacy | The render job is skipped and reported as skipped, never left pending. |
+| Push to `main` (the release merge) | Privacy, then `ci:local --engine hyperframes` on Ubuntu 24.04, Windows Server 2025 and macOS 15 | Full check, once per merge. Rulesets admit changes to `main` only through the release pull request, so no direct push duplicates it. |
+| Manual `workflow_dispatch` on any branch | Same as a push to `main` | Explicit run of the full check, for example before promoting a risky change. |
+| Push to `develop` or a work branch | None | The pull request run already covered the same commit. |
+
+Each job has a timeout. npm downloads are cached by `package-lock.json` and the Gitleaks binary is cached by version. Main and manual runs are never cancelled. The only required status check is the separate *Main release source* check, so skipped jobs cannot block a merge. The workflow uses GitHub-hosted runners only. Self-hosted runners would run untrusted pull request code on the owner's hardware and are not used.
+
+There is no separate release or deployment workflow. The full run on the `main` merge commit is the release evidence. If it fails, GitHub notifies the person who merged. Revert the merge on a branch from `develop` (`git revert -m 1 <merge-commit>`), merge it into `develop`, and promote it through the usual release pull request. The next full run must pass.
+
+Measured on GitHub-hosted runners in December 2026 (wall time per job, before → after this policy). The repository is public, so hosted minutes are not billed. On a private plan, macOS minutes count at a higher multiplier, which is why only the release merge uses it.
+
+| Event | Before | After |
+| --- | --- | --- |
+| Work pull request update 2 jobs: Privacy 50 s + Ubuntu starter 73 s | 2 jobs: Privacy 19 s with cached Gitleaks + Ubuntu starter, about the same as before |
+| Merge into `develop` | 2 jobs, about 2 min, repeating the pull request run | None |
+| Release merge into `main` | 2 jobs, Ubuntu FFmpeg only, repeating the release pull request run | 4 jobs once: Privacy 19 s, Ubuntu 57 s, Windows 1 min 43 s, macOS 3 min 19 s (2 min 17 s of it installing FFmpeg). All three OSes check FFmpeg and HyperFrames |
 
 ## Studio workflow contracts
 
@@ -57,7 +136,9 @@ The [onboarding workflow](../.github/workflows/onboarding.yml) runs artifact-pat
 | --- | --- |
 | `make <brief> [--media <folder>] [--draft]` | Creates a new local plan and copy table, leaving existing projects and source media intact. The default engine for prompts is FFmpeg. A folder produces A/B previews unless `--draft` is set. |
 | `compare <slug>` | Produces low-resolution FFmpeg previews for the first four seconds or the full project if shorter. Both use the same content and timing. |
-| `choose <slug> <A|B> --id <id>` | Applies a reviewed choice and exports the full video unless `--draft` is set. If the plan, copy or assets changed, generate a new comparison. |
+| `compare <slug> --scene <n> --technique <id> [--param <name=value>]... [--from <s>] [--to <s>]` | A is the current plan and B applies only that technique to scene `n`. Both previews cover the effect window, or the whole scene for a camera move, capped at five seconds. Media, copy, timing and the audio mix at that point are identical. |
+| `choose <slug> <A|B> --id <id>` | Applies a reviewed choice and exports the full video unless `--draft` is set. If the plan (including its seed), copy, assets, FFmpeg build, renderer code or `VIDEO_STUDIO_FONT` changed, generate a new comparison. |
+| `apply <slug> <scene> <id|default> [--param <name=value>]... [--from <s>] [--to <s>]` | Sets a camera move or one effect on one scene through edit history. Parameters missing on first use come from the registry example. Unknown techniques, parameters, windows and engines the effect does not support fail with the accepted values. |
 | `edit <slug> <scene>` and `undo <slug>` | Edits one numbered scene or restores the previous selection or edit. Use `render` after changing a plan to update the final MP4. |
 | `render <slug> [--engine <engine>]` | Exports the saved prompt plan to `out/<slug>/<engine>.mp4`. An explicit engine overrides the saved selection for that run. Native projects use their own engine. |
 

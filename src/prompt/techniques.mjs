@@ -1,3 +1,5 @@
+import { cameraTracks, presetParameters, scenePresets } from "../hero3d/scene-presets.mjs";
+
 // Only applicable camera moves can be applied directly to a scene.
 export const techniques = [
   {
@@ -67,14 +69,23 @@ export const techniques = [
 
 // Editing advice stays in the guide. Only techniques with a render contract
 // belong here. Parameters and support are discoverable by both tools and users.
+// "camera" moves pan and zoom the composed 2D frame (scene.technique); "camera-3d"
+// tracks move a perspective camera through a Hero3D scene (model layer camera).
 const renderTechniques = [
   ...techniques.filter(item => item.applicable).map(({id, name}) => ({
-    id, name, kind: "camera", engines: ["ffmpeg", "hyperframes"], parameters: {},
+    id, name, kind: "camera", space: "frame", engines: ["ffmpeg", "hyperframes"], parameters: {},
+  })),
+  ...Object.entries(cameraTracks).map(([id, {name, parameters}]) => ({
+    id, name, kind: "camera-3d", category: "3d", space: "world", engines: ["hyperframes"], parameters,
+  })),
+  ...Object.entries(scenePresets).map(([id, {name, camera, lighting, material, color}]) => ({
+    id, name, kind: "scene-preset", category: "3d", engines: ["hyperframes"], defaults: {camera, lighting, material, color}, parameters: presetParameters,
   })),
   {
     id: "tint",
     name: "Background color tint",
     kind: "effect",
+    category: "lighting",
     engines: ["ffmpeg"],
     parameters: {
       color: {type: "hex-rgb", required: true},

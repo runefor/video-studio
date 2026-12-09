@@ -14,21 +14,34 @@ const usage = `npm run studio -- make "프롬프트" [--engine ffmpeg|hyperframe
                   make --file <brief.txt|-> [--slug video-01] [--format portrait|landscape|square]
                        [--seconds 12] [--fps 25|30] [--style cinema|editorial|bold] [--technique <ID>]
                        [--media <자료 폴더>] [--template product|event|highlights] [--choices]
-                  compare <slug> | choose <slug> A|B [--id <시안 ID>] [--draft]
+                  compare <slug> [--scene <장면 번호> --technique <ID> [--param <이름=값>]... [--from <초>] [--to <초>]]
+                  choose <slug> A|B [--id <시안 ID>] [--draft]
                   edit <slug> <장면 번호> [--seconds <초> | --add-seconds <초>] [--technique <ID>] [--no-compare]
                   undo <slug> | review <slug> [--file <MP4>]
                   guide "[요청]" [--project <slug>] [--search <공개 검색어>] [--pin <URL>] [--board <ID>] [--offline] [--no-clips] [--json]
-                  apply <slug> <장면 번호> <locked|push-in|pull-back|pan-right|cinematic-drift|default>
+                  apply <slug> <장면 번호> <기법 ID|default> [--param <이름=값>]... [--from <초>] [--to <초>]
                   narrate <slug>
                   techniques [--engine <engine>]
                   preflight <slug> [--engine <engine>] [--json] | migrate <slug>
                   list | preview <slug> [--engine <engine>] | render <slug> [engine options]
                   new hyperframes <slug> [init options]`;
 const string = {type: "string"};
-async function compare(project) {
+const techniqueOptions = {param: {type: "string", multiple: true}, from: string, to: string};
+// --param name=value pairs. Numeric text becomes a number; the plan schema checks each rule.
+function techniqueSettings(values) {
+  const parameters = {};
+  for (const pair of values.param ?? []) {
+    const [, name, value] = /^([^=]+)=(.*)$/.exec(pair) ?? [];
+    if (!name) throw new Error("--param은 이름=값 형식으로 입력하세요. 예: --param opacity=0.3");
+    parameters[name] = value.trim() && Number.isFinite(Number(value)) ? Number(value) : value;
+  }
+  return {parameters, from: values.from, to: values.to};
+}
+async function compare(project, change) {
   const {createChoices} = await import("./choices.mjs");
-  const {id, a, b, page, seconds} = await createChoices(project);
-  console.log(`A/B 시안 · ${seconds}초\n  A ${a}\n  B ${b}\n  ${page}\n  npm run studio -- choose ${project.slug} A --id ${id}`);
+  const {id, a, b, page, seconds, startFrame} = await createChoices(project, {change});
+  const range = startFrame ? `${seconds}초 (${startFrame}프레임부터)` : `${seconds}초`;
+  console.log(`A/B 시안 · ${range}\n  A ${a}\n  B ${b}\n  ${page}\n  npm run studio -- choose ${project.slug} A --id ${id}`);
 }
 
 async function main([command, ...args]) {
@@ -52,7 +65,7 @@ async function main([command, ...args]) {
       const {loadHeroAsset} = await import("./hero-assets.mjs");
       const {heroRuntimeFiles} = await import("./hyperframes-hero-assets.mjs");
       heroRuntimeFiles();
-      for (const model of models) loadHeroAsset(model, assetsDir, project.slug);
+      for (const model of models.filter(model => model.asset)) loadHeroAsset(model, assetsDir, project.slug);
     }
     return console.log(values.json ? JSON.stringify(result, null, 2) : `${project.slug}: ${result.engine} (${result.backend}) · ${result.width}×${result.height} · ${result.profile.kind}`);
   }
@@ -74,6 +87,7 @@ async function main([command, ...args]) {
   }
   if (["compare", "choose", "edit", "undo", "review"].includes(command)) {
     const options = {
+      compare: {scene: string, technique: string, ...techniqueOptions},
       choose: {id: string, draft: {type: "boolean"}},
       edit: {seconds: string, "add-seconds": string, technique: string, "no-compare": {type: "boolean"}},
       review: {file: string},
@@ -83,7 +97,10 @@ async function main([command, ...args]) {
     if (positionals.length !== (["choose", "edit"].includes(command) ? 2 : 1)) throw new Error(usage);
     const project = findProject(slug);
     if (project.kind !== "prompt") throw new Error("프롬프트로 만든 프로젝트를 선택하세요.");
-    if (command === "compare") return compare(project);
+    if (command === "compare") {
+      if ((values.scene === undefined) !== (values.technique === undefined)) throw new Error("--scene과 --technique를 함께 지정하세요.");
+      return compare(project, values.scene === undefined ? undefined : {scene: Number(values.scene), technique: values.technique, ...techniqueSettings(values)});
+    }
     if (command === "choose") {
       const {choose} = await import("./choices.mjs");
       const selection = await choose(project, item.toLowerCase(), {id: values.id});
@@ -112,10 +129,11 @@ async function main([command, ...args]) {
     return (await import("./guide.mjs")).guide(args);
   }
   if (command === "apply") {
-    if (args.length !== 3) throw new Error(usage);
-    const [slug, scene, technique] = args;
-    setSceneTechnique(findProject(slug), Number(scene), technique);
-    return console.log(`${slug} · 장면 ${scene} · ${technique}\n  npm run studio -- preview ${slug}`);
+    const {values, positionals} = parseArgs({args, allowPositionals: true, options: techniqueOptions});
+    if (positionals.length !== 3) throw new Error(usage);
+    const [slug, scene, technique] = positionals;
+    setSceneTechnique(findProject(slug), Number(scene), technique, techniqueSettings(values));
+    return console.log(`${slug} · 장면 ${scene} · ${technique}\n  npm run studio -- preview ${slug}\n  되돌리기: npm run studio -- undo ${slug}`);
   }
   if (command === "make") {
     const {values, positionals} = parseArgs({args, allowPositionals: true, options: {

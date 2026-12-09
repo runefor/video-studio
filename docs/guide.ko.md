@@ -22,6 +22,8 @@ node scripts/studio.mjs choose video-02 B --id "<시안 ID>"
 
 두 시안의 앞부분을 최대 4초까지 비교할 수 있습니다. 시안 ID는 비교 페이지에서 확인합니다. 장면표, 문구, 소재를 바꿨다면 `compare video-02`로 새 시안을 만드세요. 두 번째 컷을 1초 늘리려면 `edit video-02 2 --add-seconds 1`, 직전 편집을 되돌리려면 `undo video-02`, 변경 사항을 내보내려면 `render video-02`를 사용합니다. 각 명령은 `node scripts/studio.mjs` 뒤에 붙입니다.
 
+기법 하나만 바꿔 비교할 수도 있습니다. `compare video-02 --scene 2 --technique tint --param opacity=0.3 --from 0.5 --to 1.5`는 현재 장면표(A)와 두 번째 장면에만 색 효과를 넣은 안(B)을 효과가 걸리는 구간만 렌더해 보여줍니다. 소재, 문구, 길이, 소리는 두 안이 같습니다. 비교 없이 바로 넣으려면 `apply video-02 2 tint --param opacity=0.3`, 되돌리려면 `undo video-02`를 씁니다. 장면표나 시드, 소재, FFmpeg 버전이 바뀌면 이전 비교는 선택할 수 없으니 다시 만드세요. 사용할 수 있는 기법과 값은 `guide`의 카탈로그나 `techniques`에서 확인합니다.
+
 장면표는 `private/<slug>/video.json`, 화면 문구는 `public/<slug>/copy.md`에서 편집합니다. 장면표, 문구, 미디어, 참고 자료와 렌더 결과는 로컬에 보관하세요. `guide "<요청>" --offline`은 외부 조회 없이 연출 가이드를 만듭니다. 온라인 `guide`는 외부 서비스를 조회하므로 `--search`에는 공개 가능한 검색어만 넣으세요. [개인정보와 네트워크 사용](privacy.md)
 
 HyperFrames(HTML·GSAP)는 `npm ci`와 로컬 Chrome/Chromium 준비가 필요합니다. 프롬프트 프로젝트는 `render <slug> --engine hyperframes`로 내보냅니다. 예전에 Remotion 엔진을 선택한 프롬프트 프로젝트는 기본 FFmpeg로 실행되며 저장된 장면표는 유지됩니다. [실행 환경과 검증](local-verification.md)

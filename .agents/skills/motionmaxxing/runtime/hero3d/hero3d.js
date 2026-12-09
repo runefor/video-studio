@@ -457,6 +457,20 @@ function roundedRectShape(w, h, r) {
   return s;
 }
 
+/** Import transform policy for a loaded glTF scene. A number fits the longest side to that many
+ *  units and recentres (one hero object); false keeps the authored scale, origin and orientation. */
+export function placeModel(model, fit) {
+  const box = new THREE.Box3().setFromObject(model),
+    size = box.getSize(new THREE.Vector3());
+  const extent = Math.max(size.x, size.y, size.z);
+  if (!Number.isFinite(extent) || extent <= 0) throw new Error("hero3d: model has no drawable extent");
+  if (fit === false) return model;
+  const k = fit / extent;
+  model.scale.setScalar(k);
+  model.position.copy(box.getCenter(new THREE.Vector3()).multiplyScalar(-k));
+  return model;
+}
+
 async function buildObject(o, defaults) {
   const mat = o.kind === "gltf" && !o.material ? null :
     o.materialInstance || makeMaterial(o.material ?? defaults.material, o.color, o.materialParams);
@@ -545,14 +559,7 @@ async function buildObject(o, defaults) {
         model.traverse((m) => {
           if (m.isMesh) m.material = mat;
         });
-      const box = new THREE.Box3().setFromObject(model),
-        size = box.getSize(new THREE.Vector3());
-      const extent = Math.max(size.x, size.y, size.z);
-      if (!Number.isFinite(extent) || extent <= 0) throw new Error("hero3d: model has no drawable extent");
-      const k = (o.fit ?? 2) / extent; // fit longest side to `fit`
-      model.scale.setScalar(k);
-      model.position.copy(box.getCenter(new THREE.Vector3()).multiplyScalar(-k));
-      root.add(model);
+      root.add(placeModel(model, o.fit ?? 2));
       if (gltf.animations.length) {
         mixer = new THREE.AnimationMixer(model);
         gltf.animations.forEach((a) => mixer.clipAction(a).play());
@@ -607,7 +614,7 @@ async function buildObject(o, defaults) {
  *          not touch is back at base. objs = { id: Object3D } (also usable directly: objs.mark.rotation.y = ...), ctx = { f, t, W, H, THREE, scene, camera, keyLight, rimLight, objects, key, pulse, ease, rng, hero }.
  *          Return a state object (below) for camera/lights/post; objects may be driven by return value or by mutation.
  *   build(THREE, scene, camera, ctx) -> Object3D[] | { id: Object3D }   build your own meshes/groups; returned objects join the per-frame reset and state.objects[id]
- *   objects[].kind: extrudedText | logo (svg: path d | [d..] | <svg> markup; size, depth, bevelThickness, bevelSize, crease) | coin | glassSlab | phone | gltf | group
+ *   objects[].kind: extrudedText | logo (svg: path d | [d..] | <svg> markup; size, depth, bevelThickness, bevelSize, crease) | coin | glassSlab | phone | gltf (fit: 2 | false, see placeModel) | group
  * @returns {Promise<{renderAt(t:number, state?:object):void, scene, camera, renderer, objects, dispose()}>}
  *
  * state (all optional, all absolute, never deltas):

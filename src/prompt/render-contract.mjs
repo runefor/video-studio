@@ -13,12 +13,21 @@ const mp4 = {
   color: {primaries: "unspecified", transfer: "unspecified", matrix: "unspecified", range: "unspecified"},
 };
 const colorKeys = Object.keys(mp4.color);
+// Raster is the only shading method: each frame is drawn once, without sample accumulation.
+// Both tiers bound browser work with setup/frame deadlines; export adds the producer job deadline.
+export const renderTiers = Object.freeze({
+  preview: Object.freeze({rendering: "raster", setupMs: 20_000, frameMs: 5_000, lateFrames: "skip"}),
+  export: Object.freeze({rendering: "raster", setupMs: 20_000, frameMs: 5_000, lateFrames: "fail", jobMs: 15 * 60_000, workers: 1}),
+});
 const toolKeys = [...new Set(Object.values(adapters).flatMap(adapter => adapter.tools)), "motion"];
 
 export function checkRequirements(requirements) {
   if (requirements === undefined) return;
-  checkShape(requirements, ["backend", "tools", "output", "maxPixels"], "Plan requirements");
-  const {backend, tools, output, maxPixels} = requirements;
+  checkShape(requirements, ["backend", "tools", "output", "maxPixels", "rendering"], "Plan requirements");
+  const {backend, tools, output, maxPixels, rendering} = requirements;
+  if (rendering !== undefined && (typeof rendering !== "string" || !/^[a-z][a-z0-9-]*$/.test(rendering))) {
+    throw new PlanError("INVALID_PLAN", "requirements.rendering must be a rendering method ID such as raster");
+  }
   if (backend !== undefined && (typeof backend !== "string" || !/^[a-z][a-z0-9-]*$/.test(backend))) {
     throw new PlanError("INVALID_PLAN", "requirements.backend must be a backend ID");
   }
@@ -53,7 +62,12 @@ function requireTechnique(kind, id, context) {
 
 export function requireRenderCapabilities(plan, engine, metadata) {
   const adapter = adapters[engine];
-  const {backend, tools = {}, output, maxPixels} = plan.requirements ?? {};
+  const {backend, tools = {}, output, maxPixels, rendering = "raster"} = plan.requirements ?? {};
+  if (rendering !== "raster") {
+    throw new PlanError("UNSUPPORTED_RENDERING", `${rendering} rendering is not available. Studio renders raster frames only; remove requirements.rendering, or render the shot elsewhere and use it as a scene video.`, {
+      engine, rendering, available: ["raster"], eligible: [],
+    });
+  }
   const models = heroModels(plan);
   const hasHeroBackend = models.length > 0 && engine === "hyperframes";
   const useMotion = hasHeroBackend && backend === motionHeroBackend;
@@ -110,6 +124,6 @@ export function requireRenderCapabilities(plan, engine, metadata) {
       }
     }
   }
-  return {engine, backend: selectedBackend, geometry: hasHeroBackend ? ["static-glb-color"] : adapter.geometry,
-    profile, width, height, toolNames};
+  return {engine, backend: selectedBackend, geometry: hasHeroBackend ? ["static-glb-color", "procedural-preset"] : adapter.geometry,
+    rendering, ...(engine === "hyperframes" && {quality: renderTiers}), profile, width, height, toolNames};
 }
