@@ -1,5 +1,6 @@
 import { spawnSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 
 import { cameraEase, cameraPose } from "../src/prompt/camera.mjs";
@@ -11,6 +12,16 @@ import { captionLayout, sceneTextLayout, textStyles } from "./render-ffmpeg-text
 export { sceneTextLayout };
 
 const even = (n) => Math.max(2, 2 * Math.round(n / 2));
+
+// Inputs that change pixels without changing the plan or media: the FFmpeg
+// build, this adapter's code and an explicit font. Previews bind to this key.
+export function rendererFingerprint() {
+  const hash = createHash("sha256").update(spawnSync("ffmpeg", ["-version"], { encoding: "utf8" }).stdout ?? "");
+  for (const source of ["./render-ffmpeg.mjs", "./render-ffmpeg-text.mjs", "../src/prompt/camera.mjs"]) {
+    hash.update(readFileSync(new URL(source, import.meta.url)));
+  }
+  return hash.update(process.env.VIDEO_STUDIO_FONT ?? "").digest("hex");
+}
 
 function ffmpeg(cwd, args) {
   const run = spawnSync("ffmpeg", ["-nostdin", "-hide_banner", "-loglevel", "error", "-y", ...args], {
@@ -118,7 +129,7 @@ export function logoBox(w, h) {
   return { x: Math.round(w * 0.085), y: Math.round(h * 0.12), width: even(edge * 0.18), height: even(edge * 0.08) };
 }
 
-function sceneVideo({ cwd, scene, plan, copy, assetsDir, w, h, index, fonts, showText, logo, frames }) {
+function sceneVideo({ cwd, scene, plan, copy, assetsDir, w, h, index, fonts, showText, logo, frames, skip }) {
   const { ink, accent, serif } = textStyles[plan.style];
   const visual = scene.image || scene.video;
   let input, filters;
@@ -180,6 +191,8 @@ function sceneVideo({ cwd, scene, plan, copy, assetsDir, w, h, index, fonts, sho
       filters.push(`drawtext=${fonts.sans}:textfile=${file}:expansion=none:fontcolor=0xfff4e4:fontsize=${size}:line_spacing=${Math.round(size * 0.24)}:${position}:${box}:enable='gte(n,${cue.startFrame})*lt(n,${cue.endFrame})'`);
     }
   }
+  // Drop leading frames only after every scene-clock expression has been evaluated.
+  if (skip) filters.push(`trim=start_frame=${skip}`, "setpts=PTS-STARTPTS");
   const segment = `scene-${index}.mp4`;
   let stream = ["-map", "0:v:0", "-vf", filters.join(",")];
   if (logo) {
@@ -194,7 +207,7 @@ function sceneVideo({ cwd, scene, plan, copy, assetsDir, w, h, index, fonts, sho
   return segment;
 }
 
-export function renderFFmpeg({ plan, copy, assetsDir, output, scale = 1, showText = true, maxFrames, sceneOffset = 0 }) {
+export function renderFFmpeg({ plan, copy, assetsDir, output, scale = 1, showText = true, maxFrames, sceneOffset = 0, startFrame = 0 }) {
   if (!Number.isFinite(scale) || scale <= 0 || scale > 1) throw new Error("scale must be in (0, 1].");
   const metadata = validatePlan(plan);
   const { width, height, durationInFrames } = metadata;
@@ -203,7 +216,8 @@ export function renderFFmpeg({ plan, copy, assetsDir, output, scale = 1, showTex
   checkLocalAssets(plan, assetsDir);
   if (maxFrames !== undefined && (!Number.isSafeInteger(maxFrames) || maxFrames < 1)) throw new Error("maxFrames must be a positive integer.");
   if (!Number.isSafeInteger(sceneOffset) || sceneOffset < 0) throw new Error("sceneOffset must be a nonnegative integer.");
-  const renderedFrames = Math.min(durationInFrames, maxFrames ?? durationInFrames);
+  if (!Number.isSafeInteger(startFrame) || startFrame < 0 || startFrame >= durationInFrames) throw new Error("startFrame must be a frame of the plan.");
+  const renderedFrames = Math.min(durationInFrames - startFrame, maxFrames ?? durationInFrames);
   const w = even(width * scale), h = even(height * scale);
   const target = resolve(output);
   mkdirSync(dirname(target), { recursive: true });
@@ -212,12 +226,17 @@ export function renderFFmpeg({ plan, copy, assetsDir, output, scale = 1, showTex
     const needsFonts = showText && plan.scenes.some(scene => scene.title || scene.body || scene.captions?.length);
     const fonts = needsFonts ? { serif: stageFont(cwd, "serif"), sans: stageFont(cwd, "sans") } : null;
     const entries = [];
-    let remaining = renderedFrames;
+    let remaining = renderedFrames, skip = startFrame;
     for (const [i, scene] of plan.scenes.entries()) {
-      const frames = Math.min(remaining, scene.frames);
+      if (skip >= scene.frames) {
+        skip -= scene.frames;
+        continue;
+      }
+      const frames = Math.min(remaining, scene.frames - skip);
       const logo = i === plan.scenes.length - 1 ? plan.logo : undefined;
       const segment = sceneVideo({ cwd, scene, plan, copy, assetsDir: resolve(assetsDir), w, h,
-        index: sceneOffset + i, fonts, showText, logo, frames });
+        index: sceneOffset + i, fonts, showText, logo, frames, skip });
+      skip = 0;
       entries.push(`file ${segment}\nduration ${(frames / plan.fps).toFixed(9)}`);
       remaining -= frames;
       if (!remaining) break;
@@ -234,8 +253,10 @@ export function renderFFmpeg({ plan, copy, assetsDir, output, scale = 1, showTex
       tracks.push(`[${tracks.length + 1}:a:0]aresample=48000,aformat=channel_layouts=stereo,volume=${gain},apad[${role}]`);
     }
     if (tracks.length) {
+      // An interval preview hears the same mix the full export plays at that point.
+      const trim = startFrame ? `atrim=start=${(startFrame / plan.fps).toFixed(9)}:duration=${duration},asetpts=PTS-STARTPTS` : `atrim=duration=${duration}`;
       const mix = tracks.length === 2 ? "[music][voiceover]amix=inputs=2:normalize=0" : `[${plan.music ? "music" : "voiceover"}]anull`;
-      args.push("-filter_complex", [...tracks, `${mix},alimiter=limit=0.97:level=0:latency=1,atrim=duration=${duration}[audio]`].join(";"),
+      args.push("-filter_complex", [...tracks, `${mix},alimiter=limit=0.97:level=0:latency=1,${trim}[audio]`].join(";"),
         "-map", "0:v:0", "-map", "[audio]", "-c:a", "aac", "-b:a", "192k");
     }
     ffmpeg(cwd, [...args, "-c:v", "copy", "-movflags", "+faststart", "result.mp4"]);

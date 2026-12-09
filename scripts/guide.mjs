@@ -1,7 +1,8 @@
 import { mkdirSync, mkdtempSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
-import { techniques, recommendTechniques } from "../src/prompt/techniques.mjs";
+import { discoverTechniques, techniques, recommendTechniques } from "../src/prompt/techniques.mjs";
+import { describeParameters, exampleParameters } from "./history.mjs";
 import { findReferences } from "./references.mjs";
 import { findProject, readJSON } from "./projects.mjs";
 import { parseCopyTable } from "../src/shared/copy-table.mjs";
@@ -41,6 +42,34 @@ function filmExamples(recommended) {
   ];
 }
 
+// The model layer is a plan layer rather than a registry entry; see docs/architecture.md.
+const hero3d = {
+  id: "hero3d-model", name: "3D 모델 회전 · Hero3D", applicable: true, category: "3d", engines: ["hyperframes"],
+  description: "로컬 GLB 모델을 WebGL2로 렌더하고 장면 동안 Y축으로 돌립니다. 재질은 GLB의 PBR 값(색, 금속성, 거칠기)을 씁니다.",
+  useWhen: "제품이나 사물을 입체적으로 돌려 보여줄 때",
+  parameters: "asset=models/*.glb rotationY=[-360~360, -360~360] passes=[color]",
+  provenance: "motionmaxxing hero3d 런타임(Apache-2.0), Three.js(MIT) · NOTICE.md",
+  cost: "높음 · Chromium/WebGL2 렌더 필요",
+  command: `"layers": [{"id": "hero-main", "kind": "model", "asset": "models/hero.glb", "rotationY": [-25, 35]}]`,
+};
+
+// Executable details come from the render registry, so the guide never lists a
+// parameter, engine or command that the renderer would reject.
+function catalogue() {
+  const registry = discoverTechniques();
+  const advice = new Set(techniques.map(item => item.id));
+  return [...techniques, ...registry.filter(entry => !advice.has(entry.id)), hero3d].map(item => {
+    const entry = registry.find(candidate => candidate.id === item.id);
+    if (!entry) return item;
+    const example = Object.entries(exampleParameters(entry)).map(([name, value]) => ` --param ${name}=${value}`).join("");
+    return {...item, applicable: true, category: entry.category ?? (entry.kind === "camera" ? "camera" : "vfx"),
+      engines: entry.engines, parameters: describeParameters(entry) || "없음",
+      provenance: entry.provenance ?? "이 저장소의 자체 구현 · 외부 코드나 에셋 없음",
+      cost: entry.engines.includes("ffmpeg") ? "낮음 · FFmpeg 필터, 브라우저 불필요" : "높음 · 브라우저 렌더 필요",
+      command: `npm run studio -- apply <slug> <장면 번호> ${entry.id}${example}`};
+  });
+}
+
 export async function guide(args) {
   const {positionals, values} = parseArgs({args, allowPositionals: true, options: {
     project: {type: "string"}, search: {type: "string"}, pin: {type: "string", multiple: true}, board: {type: "string"},
@@ -57,7 +86,8 @@ export async function guide(args) {
       subject = plan.scenes.flatMap(scene => [copy[scene.title], copy[scene.body]]).filter(Boolean).join(" ");
     }
   }
-  const recommended = recommendTechniques(subject);
+  const cards = catalogue();
+  const recommended = recommendTechniques(subject).map(item => cards.find(card => card.id === item.id));
   const keyword = values.search ?? publicSubject(subject, recommended[0].id);
   const references = await findReferences(keyword, {pins: values.pin, board: values.board, offline: values.offline});
   const search = new URL("https://vimeo.com/search");
@@ -73,7 +103,7 @@ export async function guide(args) {
     try { clips = makeTechniqueClips(directory); }
     catch (error) { references.notes.push(`로컬 동작 예시를 만들 수 없었습니다. ${error.message}`); }
   }
-  const path = writeGuide({directory, query: query || values.project, techniques, recommended, references, clips});
+  const path = writeGuide({directory, query: query || values.project, techniques: cards, recommended, references, clips});
   if (values.json) return console.log(JSON.stringify({path, keyword, recommended, references, clips}, null, 2));
   console.log(recommended.map(t => `${t.name} — ${t.useWhen}`).join("\n"));
   console.log(`레퍼런스 검색어 “${keyword}” · 수집한 자료 ${references.items.length}개\n${path}`);
