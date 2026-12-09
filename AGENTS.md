@@ -48,4 +48,8 @@ Load before working:
 ## Git
 
 Conventional Commits (`feat(scope): ...`, `fix(scope): ...`, `docs(scope): ...`, `chore(scope): ...`).
-Branch off `main` for changes. Keep commits small and reversible.
+Keep commits small and reversible.
+
+- Create work branches from `develop` and open pull requests into `develop` for integration and verification.
+- Promote changes to `main` through a pull request from this repository's `develop` branch. Use a merge commit for the promotion so `main` records the integrated history.
+- `main` must be ready for immediate production use. Before merging, review the full release diff, confirm CI passes, and record the results of exercising any affected workflow end to end. For rendering changes, verify the actual output. If any included change is unfinished, experimental, or unverified, hold the promotion in `develop`.
