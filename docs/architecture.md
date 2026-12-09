@@ -55,6 +55,35 @@ To contribute a related technique, such as an exposure adjustment, add its stabl
 
 Use synthetic fixtures with [technique tests](../scripts/techniques.test.mjs) and the [local smoke checks](local-verification.md). Verify the rendered output for each engine you claim to support. Keep the source and attributions for any dependency or vendored asset in [NOTICE.md](../NOTICE.md).
 
+### Cinematic effects
+
+Four seeded effects use the same adjustment layer. Their parameters are optional. An explicit value overrides the selected `preset`, which overrides the default. `techniques --engine <engine>` lists the bounds, presets, `space` and engines.
+
+| Kind | Space | Engines | Presets | What it draws |
+| --- | --- | --- | --- | --- |
+| `rain` | screen | HyperFrames | `drizzle`, `storm` | Drops accumulate on the lens over `buildUp` seconds. Large drops can run down with a trail and beads. Thin streaks fall at three pseudo-depths. |
+| `liquid-glass` | screen | FFmpeg, HyperFrames | `lens`, `bubble` | A circular lens on a Lissajous path magnifies the image beneath, bends it strongly near the rim and adds a rim highlight. |
+| `optical-scan` | screen | FFmpeg, HyperFrames | `sweep`, `scanner` | A colored band with a bright core and trailing glow sweeps in `direction` once per `period`, over optional dark scanlines. |
+| `snow` | world | HyperFrames | `flurry`, `blizzard` | Flakes fill a projected volume seen by a static camera. Depth sets fall speed, size and defocus around the `focus` plane. |
+
+```json
+{"id": "weather", "kind": "adjustment", "effects": [
+  {"id": "window-rain", "kind": "rain", "parameters": {"preset": "storm", "wind": -0.2}}
+]}
+```
+
+A screen-space effect lives on the image plane and ignores the scene's camera move. Snow is a world-space volume, but only relative to its own fixed camera. It does not follow the camera technique or a Hero3D model. These effects are stylized and are not physical simulations. Drops do not merge or refract the image, a drip follows a fixed acceleration curve, and the lens uses an authored offset profile rather than optics.
+
+[cinematic.mjs](../src/effects/cinematic.mjs) samples each effect as a pure function of the effect-local time `(frame - startFrame) / fps`, a seed mixed from the plan seed and the effect ID, and the resolved parameters. It uses no clock, `Math.random` or state between frames, so repeated and shuffled seeks produce the same frame. Renaming an effect changes its random stream. Positions are normalized and sizes scale with the short edge, so previews keep the same composition. HyperFrames serves the module unchanged and draws rain, snow and scans on a canvas from `hf-seek`. The lens is an element with a Chromium-only `backdrop-filter` SVG displacement map, generated once at setup and awaited through `buildReady`. FFmpeg evaluates the same scan and lens formulas with `geq`. It computes the lens displacement maps and highlight once, moves them with `overlay` and applies them with `displace`. Both engines place the lens on whole pixels. The FFmpeg path converts the scene to planar RGB before compositing. On the synthetic checkerboard used for the timings below, the HyperFrames and FFmpeg exports match at 42.3 dB average PSNR for the lens and 43.8 dB for the scan. The same scene without effects matches at 44.4 dB. Chromium samples the displacement map bilinearly, which accounts for most of the remaining lens difference at hard edges. Rain and snow need many antialiased particles, so they have no FFmpeg adapter, and preflight names HyperFrames as the eligible engine.
+
+`node --test scripts/cinematic-effects.test.mjs` checks the registry, parameter rejection and engine errors. It samples every preset in order and shuffled orders, checks for finite values, and decodes FFmpeg output to compare it with the JavaScript formulas and the frame window. Set `STUDIO_VERIFY_EFFECTS=1` and a local browser path to also render all four effects through HyperFrames, decode the MP4, and compare canvas pixels after shuffled `hf-seek` events.
+
+Measured on 2026-12-10 on Windows 11, Ryzen 5 7500F (6 cores), 32 GB, RTX 5060 Ti, Node.js 26.12.1, FFmpeg 8.1.1 and Chrome 158 (HyperFrames 0.9.106, four capture workers, hardware GPU). Each run exports one 90-frame 1920×1080 scene at 30 fps over a synthetic PNG with default parameters. Times are wall-clock for `studio render` and include engine startup. Two runs per row are shown.
+
+TIMINGS
+
+All four effects are original Studio code and procedural, with no textures, models or third-party shaders. The MengTo/Skills and Exuvia references in [NOTICE.md](../NOTICE.md) were not used as sources.
+
 ## Hero3D in HyperFrames
 
 Put a self-contained GLB under `public/<slug>/`. Add a model layer to a v1 scene and select the HyperFrames engine. This example turns the model from -25° to 35° over the scene, inclusive of its first and last frames.

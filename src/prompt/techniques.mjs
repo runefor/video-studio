@@ -81,6 +81,79 @@ const renderTechniques = [
       opacity: {type: "number", min: 0, max: 1, required: true},
     },
   },
+  // Seeded, seek-safe effects from src/effects/cinematic.mjs. `space` says
+  // whether an effect lives on the image plane or in a projected volume.
+  {
+    id: "rain",
+    name: "Rain on a surface with falling streaks",
+    kind: "effect", space: "screen", engines: ["hyperframes"],
+    parameters: {
+      preset: {type: "enum", values: ["drizzle", "storm"]},
+      drops: {type: "number", min: 0, max: 1, default: 0.5},
+      streaks: {type: "number", min: 0, max: 1, default: 0.35},
+      drips: {type: "number", min: 0, max: 1, default: 0.35},
+      buildUp: {type: "number", min: 0, max: 30, default: 3},
+      speed: {type: "number", min: 0.25, max: 3, default: 1},
+      wind: {type: "number", min: -1, max: 1, default: 0.15},
+      opacity: {type: "number", min: 0, max: 1, default: 0.9},
+    },
+    presets: {
+      drizzle: {drops: 0.35, streaks: 0.2, drips: 0.25, speed: 0.8},
+      storm: {drops: 0.9, streaks: 0.9, drips: 0.6, buildUp: 1.5, speed: 1.6, wind: 0.45},
+    },
+  },
+  {
+    id: "liquid-glass",
+    name: "Drifting liquid-glass lens refraction",
+    kind: "effect", space: "screen", engines: ["ffmpeg", "hyperframes"],
+    parameters: {
+      preset: {type: "enum", values: ["lens", "bubble"]},
+      radius: {type: "number", min: 0.05, max: 0.35, default: 0.22},
+      strength: {type: "number", min: 0, max: 1, default: 0.5},
+      travel: {type: "number", min: 0, max: 1, default: 0.4},
+      period: {type: "number", min: 1, max: 60, default: 8},
+      highlight: {type: "number", min: 0, max: 1, default: 0.5},
+    },
+    presets: {
+      lens: {radius: 0.26, strength: 0.6, travel: 0.25, period: 10},
+      bubble: {radius: 0.12, strength: 0.35, travel: 0.8, period: 5, highlight: 0.8},
+    },
+  },
+  {
+    id: "optical-scan",
+    name: "Optical scan band and scanlines",
+    kind: "effect", space: "screen", engines: ["ffmpeg", "hyperframes"],
+    parameters: {
+      preset: {type: "enum", values: ["sweep", "scanner"]},
+      direction: {type: "enum", values: ["down", "up", "right", "left"], default: "down"},
+      period: {type: "number", min: 0.25, max: 20, default: 2.5},
+      width: {type: "number", min: 0.01, max: 0.5, default: 0.08},
+      color: {type: "hex-rgb", default: "#7fe9ff"},
+      intensity: {type: "number", min: 0, max: 1, default: 0.6},
+      lines: {type: "number", min: 0, max: 1, default: 0.25},
+    },
+    presets: {
+      sweep: {period: 3, width: 0.12, intensity: 0.45, lines: 0},
+      scanner: {direction: "right", period: 1.5, width: 0.04, intensity: 0.8, lines: 0.5},
+    },
+  },
+  {
+    id: "snow",
+    name: "Depth snow with parallax and defocus",
+    kind: "effect", space: "world", engines: ["hyperframes"],
+    parameters: {
+      preset: {type: "enum", values: ["flurry", "blizzard"]},
+      density: {type: "number", min: 0, max: 1, default: 0.5},
+      speed: {type: "number", min: 0.1, max: 3, default: 1},
+      wind: {type: "number", min: -1, max: 1, default: 0.1},
+      focus: {type: "number", min: 0, max: 1, default: 0.3},
+      opacity: {type: "number", min: 0, max: 1, default: 0.9},
+    },
+    presets: {
+      flurry: {density: 0.3, speed: 0.6, wind: 0.05},
+      blizzard: {density: 1, speed: 2.2, wind: 0.7, focus: 0.15},
+    },
+  },
 ];
 
 export function discoverTechniques(engine) {
@@ -90,6 +163,14 @@ export function discoverTechniques(engine) {
 export function findTechnique(kind, id) {
   const entry = renderTechniques.find(item => item.kind === kind && item.id === id);
   return entry && structuredClone(entry);
+}
+
+// Explicit values override the preset, which overrides each default.
+export function effectParameters({kind, parameters = {}}) {
+  const {parameters: rules, presets = {}} = findTechnique("effect", kind);
+  const preset = presets[parameters.preset] ?? {};
+  return Object.fromEntries(Object.entries(rules).filter(([name]) => name !== "preset")
+    .map(([name, rule]) => [name, parameters[name] ?? preset[name] ?? rule.default]));
 }
 
 const normalize = value => value.toLowerCase().normalize("NFKC").replace(/[-_\s]+/g, " ").trim();

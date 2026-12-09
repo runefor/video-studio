@@ -71,13 +71,14 @@ function checkEffect(effect, ids, frames, label) {
       start < 0 || end <= start || end > frames) {
     throw new PlanError("INVALID_TIMING", `${label} needs 0 <= startFrame < endFrame <= ${frames}`);
   }
-  checkShape(effect.parameters, Object.keys(entry.parameters), `${label}.parameters`);
+  const parameters = effect.parameters === undefined ? {} : effect.parameters;
+  checkShape(parameters, Object.keys(entry.parameters), `${label}.parameters`);
   for (const [name, rule] of Object.entries(entry.parameters)) {
-    const value = effect.parameters[name];
+    const value = parameters[name];
     if (value === undefined && !rule.required) continue;
-    const valid = rule.type === "hex-rgb"
-      ? typeof value === "string" && /^#[0-9a-f]{6}$/i.test(value)
-      : Number.isFinite(value) && value >= rule.min && value <= rule.max;
+    const valid = rule.type === "hex-rgb" ? typeof value === "string" && /^#[0-9a-f]{6}$/i.test(value)
+      : rule.type === "enum" ? rule.values.includes(value)
+        : Number.isFinite(value) && value >= rule.min && value <= rule.max;
     if (!valid) throw new PlanError("INVALID_PARAMETER", `Invalid ${label}.parameters.${name}`);
   }
 }
