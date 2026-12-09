@@ -1,6 +1,7 @@
 import { closeSync, fstatSync, openSync, readSync } from "node:fs";
 import { PlanError } from "../src/prompt/scene-schema.mjs";
 import { resolveLocalAsset } from "./local-assets.mjs";
+import { verifyModelManifest } from "./asset-manifest.mjs";
 
 const maxBytes = 16 * 1024 * 1024;
 const maxElements = 1_000_000;
@@ -50,6 +51,7 @@ export function loadHeroAsset(layer, assetsDir, slug) {
   } finally {
     closeSync(fd);
   }
+  if (layer.manifest) verifyModelManifest(layer, data, assetsDir, slug);
   let model;
   try {
     model = glbDocument(data);

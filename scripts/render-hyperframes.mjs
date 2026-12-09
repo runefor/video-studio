@@ -33,10 +33,10 @@ function sources(plan, assetsDir) {
     files.set(path, {source: join(assetsDir, path), name: `media-${files.size + 1}${ext}`});
   }
   for (const layer of heroModels(plan)) {
+    // Every layer is verified, including its own manifest, even when another scene already staged the same GLB.
+    const data = loadHeroAsset(layer, assetsDir, plan.slug);
     const key = "model:" + layer.asset;
-    if (!files.has(key)) {
-      files.set(key, {data: loadHeroAsset(layer, assetsDir, plan.slug), name: `model-${files.size + 1}.glb`});
-    }
+    if (!files.has(key)) files.set(key, {data, name: `model-${files.size + 1}.glb`});
   }
   return files;
 }
@@ -72,8 +72,9 @@ function documentFor({plan, copy, files, metadata, quality, useMotion}) {
     if (model) {
       const id = `hero-${i}`;
       canvas = `<canvas id="${id}" width="${width}" height="${height}" style="position:absolute;inset:0;width:100%;height:100%"></canvas>`;
+      // The verified manifest digest binds compiler and contract versions into the snapshot cache key.
       heroScenes.push({canvas: id, start: startFrame, frames: count, asset: files.get("model:" + model.asset).name,
-        rotationY: model.rotationY ?? [0, 0]});
+        rotationY: model.rotationY ?? [0, 0], manifestSha256: model.manifest?.sha256});
     }
     const subtitles = (captions ?? []).map(({key, startFrame: cueStart, endFrame}, j) => {
       const {size, text} = captionLayout(copy[key], width, height);
