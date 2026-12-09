@@ -58,6 +58,7 @@ test("schema validates presets, import transforms, lighting and bounded camera p
     [{preset: "mechanical-hero", asset: "models/set.glb"}, "INVALID_PLAN"],
     [{preset: "robot"}, "UNKNOWN_PRESET"],
     [{preset: "architecture", transform: "physical"}, "UNKNOWN_PRESET"],
+    [{preset: "architecture", manifest: {path: "set/manifest.json", sha256: "0".repeat(64)}}, "UNKNOWN_PRESET"],
     [{asset: "models/set.glb", transform: "stretch"}, "INVALID_PLAN"],
     [{asset: "models/set.glb", material: "chrome"}, "INVALID_PLAN"],
     [{preset: "architecture", lighting: "neon"}, "INVALID_PARAMETER"],
