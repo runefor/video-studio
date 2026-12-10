@@ -21,6 +21,9 @@ const usage = `npm run studio -- make "프롬프트" [--engine ffmpeg|hyperframe
                   guide "[요청]" [--project <slug>] [--search <공개 검색어>] [--pin <URL>] [--board <ID>] [--offline] [--no-clips] [--json]
                   apply <slug> <장면 번호> <기법 ID|default> [--param <이름=값>]... [--from <초>] [--to <초>]
                   narrate <slug>
+                  sound <slug> [--engine <engine>] [--music <public/<slug>/ 안의 파일> --music-source <출처> --music-license <라이선스>]
+                        [--use-case <게시처>] [--swaps <swaps.json>] [--allow-download]
+                  verify <slug> [--engine <engine>] [--json]
                   techniques [--engine <engine>]
                   preflight <slug> [--engine <engine>] [--json] | migrate <slug>
                   list | preview <slug> [--engine <engine>] | render <slug> [engine options]
@@ -85,6 +88,28 @@ async function main([command, ...args]) {
     const {narrateProject} = await import("./narrate.mjs");
     const {path, cueCount} = narrateProject(findProject(args[0]));
     return console.log(`내레이션과 자막 ${cueCount}개 생성 · ${path}`);
+  }
+  if (command === "sound" || command === "verify") {
+    const options = command === "verify" ? {engine: string, json: {type: "boolean"}} : {engine: string, music: string,
+      "music-source": string, "music-license": string, "use-case": string, swaps: string, "allow-download": {type: "boolean"}};
+    const {values, positionals} = parseArgs({args, allowPositionals: true, options});
+    if (positionals.length !== 1) throw new Error(usage);
+    const project = findProject(positionals[0]);
+    if (command === "sound") {
+      const {output, folder, record, loudness: {integrated, truePeak, mono}} = (await import("./sound.mjs")).soundProject(project, values);
+      return console.log(`${output}\n  ${folder}\n  ${record}\n  ${integrated} LUFS · true peak ${truePeak} dBFS · mono ${mono.integrated} LUFS, ${mono.truePeak} dBFS`);
+    }
+    const results = (await import("./render-record.mjs")).verifyProject(project, values.engine);
+    if (results.some(result => result.status !== "verified")) process.exitCode = 1;
+    if (values.json) return console.log(JSON.stringify(results, null, 2));
+    for (const {record, status, errors} of results) {
+      console.log(`${record}: ${status}`);
+      for (const {code, message, path, paths = path ? [path] : [], tools = []} of errors) {
+        const detail = [...paths, ...tools.map(({tool, recorded, actual}) => `${tool} ${JSON.stringify(recorded)} -> ${JSON.stringify(actual)}`)];
+        console.log(`  ${code}: ${message}${detail.length ? ` ${detail.join("; ")}` : ""}`);
+      }
+    }
+    return;
   }
   if (["compare", "choose", "edit", "undo", "review"].includes(command)) {
     const options = {
