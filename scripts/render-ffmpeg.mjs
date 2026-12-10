@@ -180,7 +180,7 @@ export function logoBox(w, h) {
   return { x: Math.round(w * 0.085), y: Math.round(h * 0.12), width: even(edge * 0.18), height: even(edge * 0.08) };
 }
 
-function sceneVideo({ cwd, scene, plan, copy, assetsDir, w, h, index, fonts, showText, logo, frames, skip }) {
+function sceneVideo({ cwd, scene, plan, copy, assetsDir, w, h, index, fonts, showText, logo, frames, skip, png }) {
   const { ink, accent, serif } = textStyles[plan.style];
   const visual = scene.image || scene.video;
   let input, filters;
@@ -250,7 +250,7 @@ function sceneVideo({ cwd, scene, plan, copy, assetsDir, w, h, index, fonts, sho
   }
   // Drop leading frames only after every scene-clock expression has been evaluated.
   if (skip) filters.push(`trim=start_frame=${skip}`, "setpts=PTS-STARTPTS");
-  const segment = `scene-${index}.mp4`;
+  const segment = `scene-${index}.${png ? "mov" : "mp4"}`;
   let stream = ["-map", "0:v:0", "-vf", filters.join(",")];
   if (logo) {
     const box = logoBox(w, h);
@@ -258,17 +258,21 @@ function sceneVideo({ cwd, scene, plan, copy, assetsDir, w, h, index, fonts, sho
     const graph = `[0:v:0]${filters.join(",")}[base];[1:v:0]scale=${box.width}:${box.height}:force_original_aspect_ratio=decrease[logo];[base][logo]overlay=x=${box.x}:y=${box.y}:repeatlast=1[out]`;
     stream = ["-filter_complex_threads", "2", "-filter_complex", graph, "-map", "[out]"];
   }
-  ffmpeg(cwd, ["-filter_threads", "2", ...input, ...stream, "-an",
-    "-frames:v", String(frames), "-c:v", "libx264", "-threads", "2", "-preset", "veryfast",
-    "-crf", "19", "-pix_fmt", "yuv420p", "-bf", "0", "-video_track_timescale", "90000", segment]);
+  // A PNG delivery stays lossless RGB with one timescale tick per frame.
+  const encode = png ? ["-c:v", "png", "-pix_fmt", "rgb24", "-video_track_timescale", String(plan.fps)]
+    : ["-c:v", "libx264", "-threads", "2", "-preset", "veryfast", "-crf", "19", "-pix_fmt", "yuv420p", "-bf", "0", "-video_track_timescale", "90000"];
+  ffmpeg(cwd, ["-filter_threads", "2", ...input, ...stream, "-an", "-frames:v", String(frames), ...encode, segment]);
   return segment;
 }
 
-export function renderFFmpeg({ plan, copy, assetsDir, output, scale = 1, showText = true, maxFrames, sceneOffset = 0, startFrame = 0 }) {
+// `profile` replaces the plan's MP4 output profile (e.g. editingProfile) and is always verified.
+export function renderFFmpeg({ plan, copy, assetsDir, output, scale = 1, showText = true, maxFrames, sceneOffset = 0, startFrame = 0, profile: requested }) {
   if (!Number.isFinite(scale) || scale <= 0 || scale > 1) throw new Error("scale must be in (0, 1].");
   const metadata = validatePlan(plan);
   const { width, height, durationInFrames } = metadata;
-  const {profile} = preflightRender(plan, "ffmpeg", {metadata});
+  const {profile: planned} = preflightRender(plan, "ffmpeg", {metadata});
+  const profile = requested ?? planned;
+  const png = profile.codec === "png";
   validateCopy(plan, copy);
   checkLocalAssets(plan, assetsDir);
   if (maxFrames !== undefined && (!Number.isSafeInteger(maxFrames) || maxFrames < 1)) throw new Error("maxFrames must be a positive integer.");
@@ -292,7 +296,7 @@ export function renderFFmpeg({ plan, copy, assetsDir, output, scale = 1, showTex
       const frames = Math.min(remaining, scene.frames - skip);
       const logo = i === plan.scenes.length - 1 ? plan.logo : undefined;
       const segment = sceneVideo({ cwd, scene, plan, copy, assetsDir: resolve(assetsDir), w, h,
-        index: sceneOffset + i, fonts, showText, logo, frames, skip });
+        index: sceneOffset + i, fonts, showText, logo, frames, skip, png });
       skip = 0;
       entries.push(`file ${segment}\nduration ${(frames / plan.fps).toFixed(9)}`);
       remaining -= frames;
@@ -316,9 +320,9 @@ export function renderFFmpeg({ plan, copy, assetsDir, output, scale = 1, showTex
       args.push("-filter_complex", [...tracks, `${mix},alimiter=limit=0.97:level=0:latency=1,${trim}[audio]`].join(";"),
         "-map", "0:v:0", "-map", "[audio]", "-c:a", "aac", "-b:a", "192k");
     }
-    ffmpeg(cwd, [...args, "-c:v", "copy", "-movflags", "+faststart", "result.mp4"]);
-    const result = join(cwd, "result.mp4");
-    if (plan.requirements?.output || plan.narrationSync) {
+    const result = join(cwd, `result.${png ? "mov" : "mp4"}`);
+    ffmpeg(cwd, [...args, "-c:v", "copy", ...(png ? ["-video_track_timescale", String(plan.fps)] : []), "-movflags", "+faststart", result]);
+    if (requested || plan.requirements?.output || plan.narrationSync) {
       verifyMp4Profile(result, profile, {audioSeconds: plan.narrationSync ? duration : undefined});
     }
     if (plan.narrationSync) verifyVideoExport(result, {width: w, height: h, fps: plan.fps, durationInFrames: renderedFrames});

@@ -27,6 +27,7 @@ const usage = `npm run studio -- make "프롬프트" [--engine ffmpeg|hyperframe
                   techniques [--engine <engine>]
                   preflight <slug> [--engine <engine>] [--json] | migrate <slug>
                   list | preview <slug> [--engine <engine>] | render <slug> [engine options]
+                  deliver <slug> --target editing [--engine ffmpeg] [--out <폴더>] [--no-verify]
                   new hyperframes <slug> [init options]`;
 const string = {type: "string"};
 const techniqueOptions = {param: {type: "string", multiple: true}, from: string, to: string};
@@ -198,6 +199,16 @@ async function main([command, ...args]) {
     if (values.media !== undefined || values.choices) return compare(project);
     await runProject(project, "render", []);
     return;
+  }
+  if (command === "deliver") {
+    const {values, positionals} = parseArgs({args, allowPositionals: true, options: {
+      target: string, engine: string, out: string, "no-verify": {type: "boolean"},
+    }});
+    if (positionals.length !== 1 || !values.target) throw new Error(usage);
+    const {deliver} = await import("./deliver.mjs");
+    const result = await deliver(findProject(positionals[0]), {...values, verify: !values["no-verify"]});
+    if (!result.verified) console.error("unverified: Editing verify-asset was skipped (--no-verify)");
+    return console.log(JSON.stringify(result, null, 2));
   }
   if (command === "list") {
     for (const {kind, slug} of listProjects()) {
