@@ -6,6 +6,41 @@
 2. [Plan loading](../src/prompt/plan.mjs) and the [copy-table parser](../src/shared/copy-table.mjs) turn these into render inputs. Plans contain caption keys. Engines read the corresponding text from the local table.
 3. [Render dispatch](../scripts/render-project.mjs) selects the FFmpeg adapter or HyperFrames generator. Native projects live under `hyperframes/<slug>/`. [Engine execution](../scripts/engine.mjs) invokes the installed CLI.
 4. [A/B choices](../scripts/choices.mjs) and [edit history](../scripts/history.mjs) manage local previews and reversible plan changes. Generated videos and review pages go under `out/`.
+5. The optional [sound stage](../scripts/sound.mjs) adds sound effects to a finished render as `out/<slug>/<engine>-sound.mp4`. See [sound stage](#sound-stage).
+6. Every successful `render`, `preview` and `sound` writes a [reproduction record](#reproduction-records) next to its output. `verify` checks it.
+
+### Sound stage
+
+`studio sound <slug> [--engine <engine>]` needs a render whose record still verifies. Otherwise it fails with `STALE_RENDER`. It writes `cues.json` from the saved plan on the same frame clock, so each cue's `t` is exactly `frame / fps`:
+
+| Plan event | Cue type | Frame |
+| --- | --- | --- |
+| Start of every scene after the first | `scene_cut` | scene start |
+| Scene title or body, and each caption window | `appear` | scene start, or scene start + caption `startFrame` |
+| Closing logo on the last scene | `reveal` | last scene start |
+| Camera technique other than `locked`, or a moving 3D camera track (not `rack-focus`) | `movement` | scene start |
+
+When several events share a frame, Studio keeps one cue, in the order `reveal`, `scene_cut`, `appear`, `movement`. A camera move at a cut therefore gets the cut's whoosh.
+
+It then runs the [sound-effects skill](../.agents/skills/sound-effects/SKILL.md) `sound_pass.py` through uv on `out/<slug>/<engine>.mp4`. Studio uses only the bundled CC0 kit and passes `--bundled-only` to the script. A Mixkit sound is used only when you pass a `--swaps` file that selects one and also `--allow-download`. The music bed is the plan's `music`, or `--music <file>` in `public/<slug>/`. Music needs `--music-license` (and should have `--music-source`), or the command fails with `UNKNOWN_LICENSE` before mixing. A sound with a licence other than CC0 or a Mixkit Free License, and any `--use-case` conflict, also fails with `UNKNOWN_LICENSE`.
+
+The stage replaces the render's audio with a new mix of the plan's voiceover, the SFX and the music. The voiceover or narration keeps priority. While it is active (10 ms RMS above -50 dBFS), the music is ducked by 10 dB and the SFX by 6 dB. The ducking depth is fixed and is not checked against the voice level for each cue. The music starts where its beat grid best fits the cuts and is not looped. A track shorter than the video ends early with a fade.
+
+Studio measures the staged MP4 again with FFmpeg `ebur128`. The integrated loudness must be within 1 LU of -16 LUFS, and the true peak must stay below -4 dBFS in stereo and in the mono downmix. A miss fails with `LOUDNESS_TARGET_MISSED` and publishes nothing. A run that wrote a report but was not published keeps it in `out/<slug>/<engine>-sound-failed/` until the next successful run. The video stream is copied unchanged, and the decoded frame count and profile are checked. The MP4, the report folder `out/<slug>/<engine>-sound/` (`SOUND.md`, `CREDITS.txt`, `report.html`, `cues.json`, `sound.json`, `checks/cue-NN.png`) and the record are staged in `out/<slug>/` and moved into place only after these checks pass.
+
+### Reproduction records
+
+The record is `out/<slug>/<engine>.record.json`, `<engine>-preview.record.json` or `<engine>-sound.record.json`, written by [render-record.mjs](../scripts/render-record.mjs) (`writeRecord`, `verifyRecord`). Its schema is `studio.render-record/1`. It is Studio's own record and is not the cross-repository render-result contract, which is still an unapproved design in [runefor/motion#1](https://github.com/runefor/motion/issues/1).
+
+| Field | Content |
+| --- | --- |
+| `inputs` | SHA-256 of the plan, `copy.md`, every local asset the plan references (including model manifests), and for `sound` the source render, any `--music`, `--swaps` file and downloaded sound. Paths are relative to the working directory. Absolute paths are refused. |
+| `seed`, `engine`, `backend`, `stage` | The plan seed and the effective adapter |
+| `tools` | Node.js, and the engine's tools as preflight identifies them: FFmpeg, ffprobe, HyperFrames, browser and Motion SDK when used. `sound` records FFmpeg, ffprobe, the SHA-256 of `uv.lock` and `soundKit`: the manifest, script and every SFX file used. |
+| `output` | Path, SHA-256, size and ffprobe facts: duration, video codec, size, frame rate and decoded frame count, audio codec, rate and channels. `sound` adds the measured loudness. |
+| `command` | The Studio command that reproduces the output, such as `studio render <slug> --engine ffmpeg`. It omits the brief text and media paths of `make` or `choose`. |
+
+`studio verify <slug> [--engine <engine>] [--json]` checks every record of that engine. It re-hashes inputs and output, re-probes the output (and re-measures loudness for `sound`), and re-identifies each recorded tool. Each record is `verified` or `rejected`, and any rejection exits with status 1. The error codes are `STALE_INPUT` (an input changed or is missing), `OUTPUT_CHANGED` (the output bytes or probed facts differ), `TOOL_MISMATCH` (a tool version, `uv.lock` or the sound kit differs), `MISSING_RECORD` and `INVALID_RECORD`. A HyperFrames `preview` opens an interactive server with no output file, so it has no record. Native HyperFrames projects have none either.
 
 ## Prompt plan v1
 

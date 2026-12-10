@@ -1,4 +1,4 @@
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { loadProject } from "./projects.mjs";
 import { runHyperframes } from "./engine.mjs";
@@ -25,6 +25,8 @@ export async function runProject(project, cmd, args) {
   const engine = projectEngine(inputs.plan, selected);
   const preview = cmd === "preview";
   const output = resolve("out", slug, `${engine}${preview ? "-preview" : ""}.mp4`);
+  const {recordFile, writeRecord} = await import("./render-record.mjs");
+  rmSync(recordFile(output), {force: true});
   if (engine === "ffmpeg") {
     if (args.length) throw new Error("FFmpeg uses video.json for its render settings.");
     const {renderFFmpeg} = await import("./render-ffmpeg.mjs");
@@ -33,7 +35,11 @@ export async function runProject(project, cmd, args) {
     const {renderHyperframes} = await import("./render-hyperframes.mjs");
     await renderHyperframes({...inputs, output, preview, engineArgs: args});
   }
-  if (!preview || engine === "ffmpeg") console.log(output);
+  if (!preview || engine === "ffmpeg") {
+    console.log(output);
+    // HyperFrames preview is an interactive server with no output file, so it has no record.
+    console.log(writeRecord({output, project, plan: inputs.plan, engine, stage: cmd, command: [cmd, slug, "--engine", engine, ...args]}));
+  }
   if (!preview && inputs.plan.template) {
     const {reviewMobile} = await import("./mobile-review.mjs");
     const report = await reviewMobile(inputs, output);
