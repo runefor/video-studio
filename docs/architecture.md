@@ -30,7 +30,19 @@ Studio measures the staged MP4 again with FFmpeg `ebur128`. The integrated loudn
 
 ### Reproduction records
 
-The record is `out/<slug>/<engine>.record.json`, `<engine>-preview.record.json` or `<engine>-sound.record.json`, written by [render-record.mjs](../scripts/render-record.mjs) (`writeRecord`, `verifyRecord`). Its schema is `studio.render-record/1`. It is Studio's own record and is not the cross-repository render-result contract, which is still an unapproved design in [runefor/motion#1](https://github.com/runefor/motion/issues/1).
+The record is `out/<slug>/<engine>.record.json`, `<engine>-preview.record.json` or `<engine>-sound.record.json`, written by [render-record.mjs](../scripts/render-record.mjs) (`writeRecord`, `verifyRecord`). Its schema is `studio.render-record/1`. For receipt-bearing Motion renders, use the Studio intake command below.
+
+### Receive a Motion PNG sequence
+
+```sh
+npm run studio -- receive-motion "/path/to/motion-output" --out out/received-shot
+```
+
+Supply the directory containing Motion SDK 0.2.0's `render-result.json` and `frames/`. Studio validates the receipt against the locally vendored v1 schema from Motion commit `1f27b62`, checks exact rational frame timing, and reads every frame. It verifies byte lengths, SHA-256, PNG dimensions, encoding, scanlines and the presence of a nonopaque pixel for an RGBA overlay. Supported inputs are silent, noninterlaced 8-bit RGB/RGBA sequences produced by the DOM Chromium backend.
+
+On success, `out/received-shot/bundle/` contains the original receipt and the verified frame bytes. `out/received-shot/verification.json` records the receipt digest and the checks Studio performed. The policy is `media-inspection/1`: input binding and producer origin are unavailable for an externally supplied unsigned bundle. Use the copied frames as local assets. Scene placement and conversion to video are separate operations.
+
+Use a new output directory under a Studio-controlled local parent. A failed inspection exits nonzero before publication; an existing destination is preserved. If the process is forcibly stopped while publishing, check that no other receiver is active before removing a stale `.motion-intake-publish.lock` in the output parent.
 
 | Field | Content |
 | --- | --- |
