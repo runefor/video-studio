@@ -1,6 +1,5 @@
 // Studio's own reproduction record (studio.render-record/1), written next to each output.
-// It is NOT the cross-repository render-result contract: that design is still unapproved
-// in runefor/motion#1, and this file neither implements nor names it.
+// Motion receipt intake is implemented separately in motion-result.mjs.
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { closeSync, existsSync, openSync, readSync, renameSync, statSync, writeFileSync } from "node:fs";

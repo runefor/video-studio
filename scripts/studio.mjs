@@ -24,6 +24,7 @@ const usage = `npm run studio -- make "프롬프트" [--engine ffmpeg|hyperframe
                   sound <slug> [--engine <engine>] [--music <public/<slug>/ 안의 파일> --music-source <출처> --music-license <라이선스>]
                         [--use-case <게시처>] [--swaps <swaps.json>] [--allow-download]
                   verify <slug> [--engine <engine>] [--json]
+                  receive-motion <Motion 결과 폴더> --out <새 폴더>
                   techniques [--engine <engine>]
                   preflight <slug> [--engine <engine>] [--json] | migrate <slug>
                   list | preview <slug> [--engine <engine>] | render <slug> [engine options]
@@ -50,6 +51,12 @@ async function compare(project, change) {
 
 async function main([command, ...args]) {
   if (!command || command === "help" || command === "--help") return console.log(usage);
+  if (command === "receive-motion") {
+    const {positionals, values} = parseArgs({args, allowPositionals: true, options: {out: string}});
+    if (positionals.length !== 1 || !values.out?.trim()) throw new Error(usage);
+    const {receiveMotionResult} = await import("./motion-result.mjs");
+    return console.log(await receiveMotionResult(positionals[0], values.out));
+  }
   if (command === "techniques") {
     const {values} = parseArgs({args, options: {engine: string}});
     const engine = values.engine === undefined ? undefined : engineName(values.engine);
