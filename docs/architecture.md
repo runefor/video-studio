@@ -62,7 +62,7 @@ Plans with an absent version or `schemaVersion: 0` still work and are read witho
 
 ### Narrated scenes
 
-`scene.narration` contains ordered `copy.md` keys. On Windows, `studio narrate <slug>` synthesizes each line with Microsoft Heami Desktop, measures decoded PCM, and places it on the same frame clock as the scene. Speech starts 0.4 seconds into each narrated scene with 0.32 seconds between clips, rounded to whole frames. A line that exceeds its scene aborts publication. The command writes one local WAV and scene-local `captions` windows, then publishes the plan through edit history. The copy table stays the only text source.
+`scene.narration` contains ordered `copy.md` keys. `studio narrate <slug> [--voice <name>] [--json]` synthesizes each line locally—using Microsoft Heami Desktop on Windows, `say` (for example `Yuna`) on macOS, or `espeak-ng` (`ko`) on Linux—measures decoded 48 kHz PCM, and places it on the same frame clock as the scene. Set `--voice` or `VIDEO_STUDIO_VOICE` to pick another installed local voice. Speech starts 0.4 seconds into each narrated scene with 0.32 seconds between clips, rounded to whole frames. A line that exceeds its scene aborts publication. The command writes one local WAV and scene-local `captions` windows, then publishes the plan through edit history. The copy table stays the only text source.
 
 `scene.captions` also accepts manually measured `{key, startFrame, endFrame}` windows for an existing `voiceover`. Windows are ordered, non-overlapping, and use an inclusive start and exclusive end. Generated plans bind the audio to the copy, FPS, scene order and durations with `narrationSync`. Changing that timing or text requires generating the audio again. Camera edits preserve the alignment.
 

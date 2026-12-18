@@ -48,13 +48,15 @@ Shotcut으로 넘길 때는 오디오 트랙을 포함해 25fps로 출력하고,
 }
 ```
 
-Windows에서 Microsoft Heami Desktop 한국어 음성과 FFmpeg를 설치한 뒤 아래처럼 실행합니다.
+Windows(Microsoft Heami Desktop), macOS(내장 `say` 한국어 음성, 예: `Yuna`), Linux(`espeak-ng` 한국어 음성)와 FFmpeg가 준비되어 있다면 아래처럼 실행합니다. `--voice <이름>` 또는 `VIDEO_STUDIO_VOICE`로 설치된 다른 음성을 지정할 수 있습니다.
 
 ```sh
 npm run studio -- narrate video-01
 npm run studio -- preview video-01
 npm run studio -- render video-01
 ```
+
+프롬프트 작성 단계에서 문장 길이에 비례해 장면 길이를 배분하려면 `make ... --pacing reading`을 사용합니다. 이미 만든 프로젝트의 읽기 시간 부족(`reading-speed`)이나 정적인 슬라이드쇼 배치(`static-sequence`)는 `npm run studio -- review video-01`로 점검하고, `npm run studio -- repair video-01`로 문구 수정 없이 안전한 항목만 자동 보정한 뒤 필요하면 `undo video-01`로 되돌릴 수 있습니다.
 
 음성을 합성한 실제 길이로 자막의 시작·끝 프레임을 정합니다. 장면이 짧으면 해당 장면의 `frames`를 늘리고 다시 합성합니다. 생성 후 원고, 장면 순서, 길이 또는 FPS를 바꾸면 합성을 다시 실행합니다. 녹음해 둔 음성은 `voiceover`에 연결하고 장면마다 `captions`에 `key`, `startFrame`, `endFrame`을 넣을 수 있습니다. FFmpeg 완성본은 `out/<slug>/ffmpeg.mp4`에 저장됩니다.
 

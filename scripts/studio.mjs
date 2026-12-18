@@ -10,17 +10,17 @@ import { engineName, preflightRender, projectEngine } from "./render-preflight.m
 import { runHyperframes } from "./engine.mjs";
 import { createProject, findProject, isTaken, listProjects, loadProject, readJSON, setSceneTechnique } from "./projects.mjs";
 
-const usage = `npm run studio -- make "프롬프트" [--engine ffmpeg|hyperframes] [--draft]
+const usage = `npm run studio -- make "프롬프트" [--engine ffmpeg|hyperframes] [--pacing even|reading] [--draft]
                   make --file <brief.txt|-> [--slug video-01] [--format portrait|landscape|square]
                        [--seconds 12] [--fps 25|30] [--style cinema|editorial|bold] [--technique <ID>]
-                       [--media <자료 폴더>] [--template product|event|highlights] [--choices]
+                       [--pacing even|reading] [--media <자료 폴더>] [--template product|event|highlights] [--choices]
                   compare <slug> [--scene <장면 번호> --technique <ID> [--param <이름=값>]... [--from <초>] [--to <초>]]
                   choose <slug> A|B [--id <시안 ID>] [--draft]
                   edit <slug> <장면 번호> [--seconds <초> | --add-seconds <초>] [--technique <ID>] [--no-compare]
-                  undo <slug> | review <slug> [--file <MP4>]
+                  undo <slug> | review <slug> [--file <MP4>] | repair <slug> [--dry-run] [--json]
                   guide "[요청]" [--project <slug>] [--search <공개 검색어>] [--pin <URL>] [--board <ID>] [--offline] [--no-clips] [--json]
                   apply <slug> <장면 번호> <기법 ID|default> [--param <이름=값>]... [--from <초>] [--to <초>]
-                  narrate <slug>
+                  narrate <slug> [--voice <음성 이름>] [--json]
                   sound <slug> [--engine <engine>] [--music <public/<slug>/ 안의 파일> --music-source <출처> --music-license <라이선스>]
                         [--use-case <게시처>] [--swaps <swaps.json>] [--allow-download]
                   verify <slug> [--engine <engine>] [--json]
@@ -91,10 +91,31 @@ async function main([command, ...args]) {
     return console.log(`${project.slug} · schemaVersion ${plan.schemaVersion}`);
   }
   if (command === "narrate") {
-    if (args.length !== 1) throw new Error(usage);
+    const {values, positionals} = parseArgs({args, allowPositionals: true, options: {
+      voice: string, json: {type: "boolean"},
+    }});
+    if (positionals.length !== 1) throw new Error(usage);
     const {narrateProject} = await import("./narrate.mjs");
-    const {path, cueCount} = narrateProject(findProject(args[0]));
-    return console.log(`내레이션과 자막 ${cueCount}개 생성 · ${path}`);
+    const result = narrateProject(findProject(positionals[0]), {voice: values.voice});
+    if (values.json) return console.log(JSON.stringify(result, null, 2));
+    return console.log(`내레이션과 자막 ${result.cueCount}개 생성 (${result.voice}) · ${result.path}`);
+  }
+  if (command === "repair") {
+    const {values, positionals} = parseArgs({args, allowPositionals: true, options: {
+      "dry-run": {type: "boolean"}, json: {type: "boolean"},
+    }});
+    if (positionals.length !== 1) throw new Error(usage);
+    const {repairProject} = await import("./repair.mjs");
+    const result = repairProject(findProject(positionals[0]), {dryRun: Boolean(values["dry-run"])});
+    if (values.json) return console.log(JSON.stringify(result, null, 2));
+    if (!result.applied.length) {
+      return console.log(`${result.slug} · 자동 수선할 항목이 없습니다 (남은 경고 ${result.afterIssueCount}개).`);
+    }
+    const mode = result.dryRun ? "자동 수선 미리보기" : "자동 수선 적용";
+    console.log(`${result.slug} · ${mode} ${result.applied.length}건 (경고 ${result.beforeIssueCount} -> ${result.afterIssueCount})`);
+    for (const action of result.applied) console.log(`  장면 ${action.scene} · ${action.code} · ${action.reason}`);
+    if (!result.dryRun) console.log(`  되돌리기: npm run studio -- undo ${result.slug}`);
+    return;
   }
   if (command === "sound" || command === "verify") {
     const options = command === "verify" ? {engine: string, json: {type: "boolean"}} : {engine: string, music: string,
@@ -171,7 +192,7 @@ async function main([command, ...args]) {
   if (command === "make") {
     const {values, positionals} = parseArgs({args, allowPositionals: true, options: {
       slug: string, engine: string, file: string, seconds: string, format: string, fps: string, style: string, technique: string,
-      media: string, template: string, choices: {type: "boolean"}, draft: {type: "boolean"}, help: {type: "boolean"},
+      pacing: string, media: string, template: string, choices: {type: "boolean"}, draft: {type: "boolean"}, help: {type: "boolean"},
     }});
     if (values.help) return console.log(usage);
     if (values.file !== undefined && positionals.length) throw new Error("Supply a prompt or --file, one at a time.");
@@ -243,9 +264,10 @@ async function main([command, ...args]) {
 }
 main(process.argv.slice(2)).catch(error => {
   const missingPackage = error.code === "MODULE_NOT_FOUND" || (error.code === "ENOENT" && error.path?.includes("node_modules"));
-  if (process.argv[2] === "preflight" && process.argv.includes("--json", 3)) {
+  if (["preflight", "narrate", "repair"].includes(process.argv[2]) && process.argv.includes("--json", 3)) {
+    const fallbackCode = process.argv[2] === "preflight" ? "PREFLIGHT_FAILED" : "COMMAND_FAILED";
     console.error(JSON.stringify({
-      code: error instanceof PlanError ? error.code : "PREFLIGHT_FAILED", message: error.message, ...error.details,
+      code: error instanceof PlanError ? error.code : fallbackCode, message: error.message, ...error.details,
     }));
   } else {
     console.error(missingPackage ? `Run npm ci to install HyperFrames and the local fonts.\n${error.message}` :

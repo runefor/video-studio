@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {planBrief} from './brief.mjs';
+import {allocateWeightedFrames, planBrief} from './brief.mjs';
 
 test('Korean directions set format and style while the sentences supply the titles', () => {
   assert.deepEqual(planBrief('12초 세로 릴스, 강렬하게: 첫눈이 내린다. 밤거리가 빛난다.'), {
@@ -38,11 +38,23 @@ test('empty copy, unsupported controls and impractical input are rejected', () =
   for (const request of ['', '12초 세로 영상 만들어줘', 'copy:', '🌿'.repeat(97)]) {
     assert.throws(() => planBrief(request));
   }
-  for (const invalid of [{seconds: -1}, {seconds: 301}, {seconds: 'NaN'}, {fps: 60}, {format: 'auto'}, {style: 'auto'}]) {
+  for (const invalid of [{seconds: -1}, {seconds: 301}, {seconds: 'NaN'}, {fps: 60}, {format: 'auto'}, {style: 'auto'}, {pacing: 'auto'}]) {
     assert.throws(() => planBrief('파도', invalid));
   }
 });
 
+test('reading pacing allocates more frames to dense scenes while keeping total frames exact', () => {
+  const plan = planBrief('10초 세로 릴스 문구: 봄\n제품 출시를 기다리는 분들과 함께한 지난 일 년의 깊은 이야기를 지금 공개합니다', {
+    pacing: 'reading', fps: 30,
+  });
+  assert.equal(plan.scenes.length, 2);
+  assert.equal(plan.scenes[0].frames + plan.scenes[1].frames, 300);
+  assert.ok(plan.scenes[1].frames > plan.scenes[0].frames * 3);
+
+  const tight = allocateWeightedFrames(3, [1, 100, 1]);
+  assert.equal(tight.reduce((a, b) => a + b, 0), 3);
+  assert.ok(tight.every(count => count >= 1));
+});
 
 test('everyday requests leave the subject as usable copy in Korean and English', () => {
   const cases = [
