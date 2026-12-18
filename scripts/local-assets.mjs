@@ -1,6 +1,7 @@
 import { realpathSync, statSync } from "node:fs";
 import { basename, isAbsolute, join, relative, sep } from "node:path";
 import { PlanError } from "../src/prompt/scene-schema.mjs";
+import { collectSequenceAssets } from "./sequence-assets.mjs";
 
 function localFile(root, file) {
   const inside = relative(root, file);
@@ -10,9 +11,11 @@ function localFile(root, file) {
 export function checkLocalAssets(plan, directory) {
   const assets = new Set([plan.logo, plan.music, plan.voiceover, ...plan.scenes.map(scene => scene.image ?? scene.video)]);
   assets.delete(undefined);
-  if (!assets.size) return;
-  const root = realpathSync(directory);
-  for (const asset of assets) resolveAssetUnder(root, asset, plan.slug);
+  if (assets.size) {
+    const root = realpathSync(directory);
+    for (const asset of assets) resolveAssetUnder(root, asset, plan.slug);
+  }
+  collectSequenceAssets(plan, directory);
 }
 
 export function resolveLocalAsset(directory, asset, slug) {

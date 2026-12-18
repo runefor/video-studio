@@ -16,6 +16,7 @@ import { heroRuntimeFiles, heroScript } from "./hyperframes-hero-assets.mjs";
 import { resolveModelLayer } from "../src/hero3d/scene-presets.mjs";
 import { effectSeed } from "../src/effects/cinematic.mjs";
 import { effectParameters } from "../src/prompt/techniques.mjs";
+import { loadSequenceAsset, planSequences } from "./sequence-assets.mjs";
 
 const colors = {
   cinema: ["#10171c", "#fff4dd", "#a98159"],
@@ -42,31 +43,50 @@ function sources(plan, assetsDir) {
     const key = "model:" + layer.asset;
     if (!files.has(key)) files.set(key, {data, name: `model-${files.size + 1}.glb`});
   }
-  return files;
+  const sequenceMap = new Map();
+  planSequences(plan).forEach((spec, idx) => {
+    const loaded = loadSequenceAsset(spec, assetsDir, plan.slug);
+    const dirName = `seq-${idx + 1}`;
+    const key = `${spec.role}:${spec.sceneIndex}:${spec.id}`;
+    sequenceMap.set(key, {dir: dirName, count: loaded.frames.length});
+    loaded.frames.forEach((frameFile, f) => {
+      const name = `${dirName}/frame-${String(f).padStart(6, "0")}.png`;
+      files.set(`seq:${dirName}:${f}`, {source: frameFile, name});
+    });
+  });
+  return {files, sequenceMap};
 }
 
-function documentFor({plan, copy, files, metadata, quality, useMotion}) {
+function documentFor({plan, copy, files, sequenceMap, metadata, quality, useMotion}) {
   const {width, height, durationInFrames, fps} = metadata;
   const [ground, ink, accent] = colors[plan.style];
   const seconds = durationInFrames / fps;
   const cameraTweens = [];
   const heroScenes = [];
   const effects = [];
+  const sequencePlayers = [];
   let frames = 0;
-  const clips = plan.scenes.map(({title, body, frames: count, image, video, technique, layers, captions}, i) => {
+  const clips = plan.scenes.map(({id: sceneId, title, body, frames: count, image, video, sequence, technique, layers, captions}, i) => {
     const startFrame = frames;
     const start = frames / fps;
     frames += count;
     const timing = `class="clip" data-start="${start}" data-duration="${count / fps}"`;
     const path = video ?? image;
     const src = path ? `src="assets/${files.get(path).name}"` : "";
-    const media = video ? `<video id="video-${i}" ${timing} data-track-index="0" ${src} muted playsinline></video>` :
+    let media = video ? `<video id="video-${i}" ${timing} data-track-index="0" ${src} muted playsinline></video>` :
       image ? `<img id="image-${i}" ${timing} data-track-index="0" ${src} alt="">` : "";
+    if (sequence) {
+      const seqInfo = sequenceMap.get(`background:${i}:${sceneId ?? `Scene ${i + 1}`}`);
+      const seqCanvasId = `sequence-${i}`;
+      media = `<canvas id="${seqCanvasId}" ${timing} data-track-index="0" width="${width}" height="${height}" style="position:absolute;inset:0;width:100%;height:100%"></canvas>`;
+      sequencePlayers.push({element: seqCanvasId, dir: seqInfo.dir, count: seqInfo.count, sceneStart: startFrame, startFrame: 0, endFrame: count, clearOutside: false});
+    }
     const model = layers?.find(layer => layer.kind === "model");
-    let shape = path || model ? "" : `<div class="shape" style="transform:rotate(${i * 17 - 21}deg)"></div>`;
+    const hasVisualMedia = Boolean(path || sequence);
+    let shape = hasVisualMedia || model ? "" : `<div class="shape" style="transform:rotate(${i * 17 - 21}deg)"></div>`;
     if (technique) {
-      const id = `${video ? "video" : image ? "image" : model ? "hero" : "camera"}-${i}`;
-      if (!path && !model) shape = `<div id="${id}" data-camera style="position:absolute;inset:0">${shape}</div>`;
+      const id = `${video ? "video" : image ? "image" : sequence ? "sequence" : model ? "hero" : "camera"}-${i}`;
+      if (!hasVisualMedia && !model) shape = `<div id="${id}" data-camera style="position:absolute;inset:0">${shape}</div>`;
       const from = cameraPose(technique, 0);
       const to = { ...cameraPose(technique, count > 1 ? 1 : 0), duration: (count - 1) / fps, ease: cameraEase(technique) };
       cameraTweens.push(`timeline.fromTo("#${id}", ${JSON.stringify(from)}, ${JSON.stringify(to)}, ${start});`);
@@ -81,20 +101,34 @@ function documentFor({plan, copy, files, metadata, quality, useMotion}) {
       heroScenes.push({canvas: id, start: startFrame, frames: count, ...resolveModelLayer(model),
         ...(model.asset && {asset: files.get("model:" + model.asset).name, manifestSha256: model.manifest?.sha256})});
     }
-    // Adjustment effects paint above the background and below the copy.
-    const overlays = (layers ?? []).flatMap(layer => layer.effects ?? []).map((effect, j) => {
-      const element = `fx-${i}-${j}`;
-      effects.push({element, kind: effect.kind, params: effectParameters(effect), seed: effectSeed(plan.seed, effect.id),
-        sceneStart: startFrame, startFrame: effect.startFrame ?? 0, endFrame: effect.endFrame ?? count});
-      return effect.kind === "liquid-glass" ? `<div id="${element}" style="position:absolute;left:0;top:0;overflow:hidden"></div>` :
-        `<canvas id="${element}" width="${width}" height="${height}" style="position:absolute;inset:0;width:100%;height:100%"></canvas>`;
+    // Adjustment effects and RGBA sequence overlays paint in layer order above the background and below the copy.
+    let fxCount = 0;
+    let ovCount = 0;
+    const overlays = (layers ?? []).flatMap(layer => {
+      if (layer.kind === "overlay") {
+        const element = `ov-${i}-${ovCount++}`;
+        const seqInfo = sequenceMap.get(`overlay:${i}:${layer.id}`);
+        const opacity = layer.opacity ?? 1;
+        sequencePlayers.push({
+          element, dir: seqInfo.dir, count: seqInfo.count, sceneStart: startFrame,
+          startFrame: layer.startFrame ?? 0, endFrame: layer.endFrame ?? count, clearOutside: true,
+        });
+        return [`<canvas id="${element}" width="${width}" height="${height}" style="position:absolute;inset:0;width:100%;height:100%;opacity:${opacity};pointer-events:none"></canvas>`];
+      }
+      return (layer.effects ?? []).map(effect => {
+        const element = `fx-${i}-${fxCount++}`;
+        effects.push({element, kind: effect.kind, params: effectParameters(effect), seed: effectSeed(plan.seed, effect.id),
+          sceneStart: startFrame, startFrame: effect.startFrame ?? 0, endFrame: effect.endFrame ?? count});
+        return effect.kind === "liquid-glass" ? `<div id="${element}" style="position:absolute;left:0;top:0;overflow:hidden"></div>` :
+          `<canvas id="${element}" width="${width}" height="${height}" style="position:absolute;inset:0;width:100%;height:100%"></canvas>`;
+      });
     }).join("");
     const subtitles = (captions ?? []).map(({key, startFrame: cueStart, endFrame}, j) => {
       const {size, text} = captionLayout(copy[key], width, height);
       return `<div id="caption-${i}-${j}" class="clip subtitle" data-track-kind="captions" data-track-index="5" data-start="${(startFrame + cueStart) / fps}" data-duration="${(endFrame - cueStart) / fps}" style="font-size:${size}px"><span>${escapeText(text)}</span></div>`;
     }).join("\n");
     return `${media}
-<section id="scene-${i}" ${timing} data-track-index="1" data-track-kind="graphics" data-media="${Boolean(path)}"${path && !title && !body ? ' style="background:transparent"' : ""}>
+<section id="scene-${i}" ${timing} data-track-index="1" data-track-kind="graphics" data-media="${hasVisualMedia}"${hasVisualMedia && !title && !body ? ' style="background:transparent"' : ""}>
   ${shape}${canvas}${overlays}
   <div class="words">${title ? `<h1 style="font-size:${titleSize}px">${escapeText(copy[title])}</h1>` : ""}
   ${body ? `<p style="font-size:${bodySize}px">${escapeText(copy[body])}</p>` : ""}</div>
@@ -109,6 +143,50 @@ ${subtitles}`;
   for (const [id, path, volume] of [["music", plan.music, plan.voiceover ? .2 : .55], ["voice", plan.voiceover, 1]]) {
     if (path) clips.push(`<audio id="${id}" class="clip" data-start="0" data-duration="${seconds}" data-track-index="${id === "music" ? 2 : 3}" data-volume="${volume}" src="assets/${files.get(path).name}"${id === "music" ? " loop" : ""}></audio>`);
   }
+  const sequenceScript = sequencePlayers.length ? `<script>
+window.__hf = window.__hf || {};
+window.__hf.buildReady = window.__hf.buildReady || {};
+window.__hf.buildReady.studioSequences = (async () => {
+  const players = ${JSON.stringify(sequencePlayers)};
+  const fps = ${fps}, W = ${width}, H = ${height};
+  const loaded = new Map();
+  for (const p of players) {
+    if (loaded.has(p.dir)) continue;
+    const imgs = await Promise.all(Array.from({length: p.count}, async (_, idx) => {
+      const img = new Image();
+      img.src = "./assets/" + p.dir + "/frame-" + String(idx).padStart(6, "0") + ".png";
+      await img.decode();
+      return img;
+    }));
+    loaded.set(p.dir, imgs);
+  }
+  function drawCover(ctx, img) {
+    const iw = img.naturalWidth, ih = img.naturalHeight;
+    const scale = Math.max(W / iw, H / ih);
+    const sw = W / scale, sh = H / scale;
+    const sx = (iw - sw) * 0.5, sy = (ih - sh) * 0.5;
+    ctx.clearRect(0, 0, W, H);
+    ctx.drawImage(img, sx, sy, sw, sh, 0, 0, W, H);
+  }
+  function renderAt(index) {
+    for (const p of players) {
+      const node = document.getElementById(p.element);
+      if (!node) continue;
+      const ctx = node.getContext("2d");
+      const local = index - p.sceneStart;
+      if (local < p.startFrame || local >= p.endFrame) {
+        if (p.clearOutside) ctx.clearRect(0, 0, W, H);
+        continue;
+      }
+      const imgs = loaded.get(p.dir);
+      const img = imgs[Math.min(imgs.length - 1, Math.max(0, local - p.startFrame))];
+      drawCover(ctx, img);
+    }
+  }
+  renderAt(0);
+  window.addEventListener("hf-seek", event => renderAt(Math.round(event.detail.time * fps)));
+})();
+</script>` : "";
   return `<!doctype html>
 <html><head><meta charset="utf-8"><style>
 @font-face{font-family:StudioLatin;src:url("assets/latin.woff2")}
@@ -138,7 +216,7 @@ document.querySelectorAll("section.clip").forEach(scene => {
 timeline.to({}, {duration:${seconds}}, 0);
 window.__timelines = window.__timelines || {};
 window.__timelines.main = timeline;
-</script>${heroScript(heroScenes, metadata, {seed: plan.seed, quality, useMotion})}${effects.length ? `<script>
+</script>${heroScript(heroScenes, metadata, {seed: plan.seed, quality, useMotion})}${sequenceScript}${effects.length ? `<script>
 window.__hf = window.__hf || {};
 window.__hf.buildReady = window.__hf.buildReady || {};
 window.__hf.buildReady.studioEffects = import("./assets/cinematic-effects.mjs")
@@ -155,8 +233,8 @@ async function snapshot(plan, copy, assetsDir, quality) {
   const useMotion = preflight.backend === motionHeroBackend;
   validateCopy(plan, copy);
   checkLocalAssets(plan, assetsDir);
-  const media = sources(plan, assetsDir);
-  const html = documentFor({plan, copy, files: media, metadata, quality, useMotion});
+  const {files: media, sequenceMap} = sources(plan, assetsDir);
+  const html = documentFor({plan, copy, files: media, sequenceMap, metadata, quality, useMotion});
   const root = resolve("private", plan.slug, "hyperframes");
   await mkdir(root, {recursive: true});
   const staging = await mkdtemp(join(root, ".build-"));
@@ -194,9 +272,10 @@ export async function renderHyperframes({plan, copy, assetsDir, output, preview 
     throw new PlanError("UNSUPPORTED_PROFILE", "HyperFrames render flags cannot override a declared output profile");
   }
   const models = heroModels(plan).length;
-  const verified = models || plan.narrationSync;
+  const hasSequences = planSequences(plan).length > 0;
+  const verified = models || plan.narrationSync || hasSequences;
   if (verified && !preview && engineArgs.length) {
-    throw new PlanError("UNSUPPORTED_PROFILE", "Hero3D and narrated exports use fixed HyperFrames capture settings");
+    throw new PlanError("UNSUPPORTED_PROFILE", "Hero3D, sequence and narrated exports use fixed HyperFrames capture settings");
   }
   const dir = await snapshot(plan, copy, assetsDir, preview ? "preview" : "export");
   console.log(`HyperFrames project: ${dir}`);

@@ -55,8 +55,8 @@ function layoutIssues(blocks, w, h, scene, duration, logo) {
 }
 
 function hasActiveMotion(scene) {
-  return Boolean((scene.technique && scene.technique !== "locked") || scene.video ||
-    scene.layers?.some(layer => layer.kind === "model" || layer.effects?.length));
+  return Boolean((scene.technique && scene.technique !== "locked") || scene.video || scene.sequence ||
+    scene.layers?.some(layer => layer.kind === "model" || layer.kind === "overlay" || layer.effects?.length));
 }
 
 export function reviewMobile(project, output) {

@@ -12,6 +12,7 @@ import { PlanError, planVersion } from "../src/prompt/scene-schema.mjs";
 import { validatePlan } from "../src/prompt/plan.mjs";
 import { inspectTool, projectEngine } from "./render-preflight.mjs";
 import { readJSON } from "./projects.mjs";
+import { collectSequenceAssets } from "./sequence-assets.mjs";
 
 export const recordSchema = "studio.render-record/1";
 const studioRoot = fileURLToPath(new URL("../", import.meta.url));
@@ -43,8 +44,9 @@ export function portablePath(file) {
 }
 
 function projectInputs(project, plan) {
+  const sequenceFiles = collectSequenceAssets(plan, resolve("public", project.slug));
   const assets = [plan.logo, plan.music, plan.voiceover, ...plan.scenes.map(scene => scene.image ?? scene.video),
-    ...heroModels(plan).flatMap(layer => [layer.asset, layer.manifest?.path])].filter(Boolean);
+    ...sequenceFiles, ...heroModels(plan).flatMap(layer => [layer.asset, layer.manifest?.path])].filter(Boolean);
   return [{role: "plan", file: project.file}, {role: "copy", file: join("public", project.slug, "copy.md")},
     ...[...new Set(assets)].map(asset => ({role: "asset", file: join("public", project.slug, asset)}))];
 }

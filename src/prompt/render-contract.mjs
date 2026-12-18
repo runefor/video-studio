@@ -129,6 +129,7 @@ export function requireRenderCapabilities(plan, engine, metadata) {
         }
         continue;
       }
+      if (layer.kind === "overlay") continue;
       for (const effect of layer.effects) {
         requireTechnique("effect", effect.kind, {engine, sceneId: scene.id, effectId: effect.id});
       }

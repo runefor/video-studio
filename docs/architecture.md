@@ -40,7 +40,15 @@ npm run studio -- receive-motion "/path/to/motion-output" --out out/received-sho
 
 Supply the directory containing Motion SDK 0.2.0's `render-result.json` and `frames/`. Studio validates the receipt against the locally vendored v1 schema from Motion commit `1f27b62`, checks exact rational frame timing, and reads every frame. It verifies byte lengths, SHA-256, PNG dimensions, encoding, scanlines and the presence of a nonopaque pixel for an RGBA overlay. Supported inputs are silent, noninterlaced 8-bit RGB/RGBA sequences produced by the DOM Chromium backend.
 
-On success, `out/received-shot/bundle/` contains the original receipt and the verified frame bytes. `out/received-shot/verification.json` records the receipt digest and the checks Studio performed. The policy is `media-inspection/1`: input binding and producer origin are unavailable for an externally supplied unsigned bundle. Use the copied frames as local assets. Scene placement and conversion to video are separate operations.
+On success, `out/received-shot/bundle/` contains the original receipt and the verified frame bytes. `out/received-shot/verification.json` records the receipt digest and the checks Studio performed. The policy is `media-inspection/1`: input binding and producer origin are unavailable for an externally supplied unsigned bundle. To place a received sequence (or a plain local PNG sequence such as an Ink Studio shot) inside `public/<slug>/` onto a scene as a background (`kind: "sequence"`) or an alpha-composited `overlay` layer, run:
+
+```sh
+npm run studio -- receive-motion "/path/to/motion-output" --out public/video-01/shot-01
+npm run studio -- place-sequence video-01 1 shot-01/bundle/frames
+npm run studio -- place-sequence video-01 1 hud-01/bundle/frames --overlay --from 0.4 --to 2.0
+```
+
+When placing a `.../bundle/frames` directory that has a sibling `verification.json`, Studio pins its SHA-256 automatically (`verification: {path, sha256}`) and re-verifies every frame against `bundle/render-result.json` before preflight and rendering. Both FFmpeg (including lossless `editingProfile` PNG MOV hand-off) and HyperFrames render `sequence` backgrounds and `overlay` layers, and `studio.render-record/1` hashes every used PNG frame and receipt.
 
 Use a new output directory under a Studio-controlled local parent. A failed inspection exits nonzero before publication; an existing destination is preserved. If the process is forcibly stopped while publishing, check that no other receiver is active before removing a stale `.motion-intake-publish.lock` in the output parent.
 

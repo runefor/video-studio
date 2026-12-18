@@ -25,6 +25,8 @@ const usage = `npm run studio -- make "프롬프트" [--engine ffmpeg|hyperframe
                         [--use-case <게시처>] [--swaps <swaps.json>] [--allow-download]
                   verify <slug> [--engine <engine>] [--json]
                   receive-motion <Motion 결과 폴더> --out <새 폴더>
+                  place-sequence <slug> <장면 번호> <시퀀스 폴더> [--verification <verification.json> | --no-verification]
+                                 [--overlay [--id <ID>] [--from <초>] [--to <초>] [--opacity <0~1>]] [--json]
                   techniques [--engine <engine>]
                   preflight <slug> [--engine <engine>] [--json] | migrate <slug>
                   list | preview <slug> [--engine <engine>] | render <slug> [engine options]
@@ -56,6 +58,23 @@ async function main([command, ...args]) {
     if (positionals.length !== 1 || !values.out?.trim()) throw new Error(usage);
     const {receiveMotionResult} = await import("./motion-result.mjs");
     return console.log(await receiveMotionResult(positionals[0], values.out));
+  }
+  if (command === "place-sequence") {
+    const {positionals, values} = parseArgs({args, allowPositionals: true, options: {
+      verification: string, "no-verification": {type: "boolean"}, overlay: {type: "boolean"},
+      id: string, from: string, to: string, opacity: string, json: {type: "boolean"},
+    }});
+    if (positionals.length !== 3) throw new Error(usage);
+    const [slug, scene, sequence] = positionals;
+    const {placeSequence} = await import("./place-sequence.mjs");
+    const result = placeSequence(findProject(slug), Number(scene), sequence, {
+      verification: values.verification, noVerification: values["no-verification"],
+      overlay: values.overlay, id: values.id, from: values.from, to: values.to, opacity: values.opacity,
+    });
+    if (values.json) return console.log(JSON.stringify(result, null, 2));
+    const roleLabel = result.role === "overlay" ? `오버레이 (${result.layerId})` : "배경 시퀀스";
+    const pinLabel = result.verification ? ` · 영수증 고정 (${result.verification.path})` : "";
+    return console.log(`${result.slug} · 장면 ${result.scene} · ${roleLabel} · ${result.sequence}${pinLabel}\n  되돌리기: npm run studio -- undo ${result.slug}`);
   }
   if (command === "techniques") {
     const {values} = parseArgs({args, options: {engine: string}});
@@ -264,7 +283,7 @@ async function main([command, ...args]) {
 }
 main(process.argv.slice(2)).catch(error => {
   const missingPackage = error.code === "MODULE_NOT_FOUND" || (error.code === "ENOENT" && error.path?.includes("node_modules"));
-  if (["preflight", "narrate", "repair"].includes(process.argv[2]) && process.argv.includes("--json", 3)) {
+  if (["preflight", "narrate", "repair", "place-sequence"].includes(process.argv[2]) && process.argv.includes("--json", 3)) {
     const fallbackCode = process.argv[2] === "preflight" ? "PREFLIGHT_FAILED" : "COMMAND_FAILED";
     console.error(JSON.stringify({
       code: error instanceof PlanError ? error.code : fallbackCode, message: error.message, ...error.details,
