@@ -282,6 +282,41 @@ test("adjacent overlays composite in order and restore the lower layer after the
   assert.ok(pixels[0] > 240 && pixels[9] > 240);
 });
 
+test("RGBA overlay compositing uses full-chroma planar RGB without 4:2:0 subsampling bleed", {skip: !hasFfmpeg}, t => {
+  const {plan, assetsDir, cwd} = sequenceFixture(t, [{...background, frames: 1, layers: [{id: "stripe", kind: "overlay", sequence: "stripe"}]}]);
+  mkdirSync(join(assetsDir, "stripe"), {recursive: true});
+  const width = 32, height = 32, stride = width * 4 + 1;
+  const raw = Buffer.alloc(stride * height);
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      if (x === 15) {
+        const off = y * stride + 1 + x * 4;
+        raw[off] = 255;
+        raw[off + 3] = 255;
+      }
+    }
+  }
+  const header = Buffer.alloc(13);
+  header.writeUInt32BE(width, 0);
+  header.writeUInt32BE(height, 4);
+  header[8] = 8;
+  header[9] = 6;
+  const stripePng = Buffer.concat([
+    Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
+    pngChunk("IHDR", header),
+    pngChunk("IDAT", deflateSync(raw)),
+    pngChunk("IEND", Buffer.alloc(0)),
+  ]);
+  writeFileSync(join(assetsDir, "stripe", "0.png"), stripePng);
+  const output = join(cwd, "out", "full-chroma.mov");
+  renderFFmpeg({plan, copy: {}, assetsDir, output, scale: 32 / 1080, showText: false, profile: editingProfile});
+  const pixels = execFileSync("ffmpeg", ["-v", "error", "-i", output, "-pix_fmt", "rgb24", "-f", "rawvideo", "pipe:1"]);
+  const pixelAt = (x, y) => [...pixels.subarray((y * width + x) * 3, (y * width + x) * 3 + 3)];
+  assert.deepEqual(pixelAt(14, 16), [0, 0, 255]);
+  assert.deepEqual(pixelAt(15, 16), [255, 0, 0]);
+  assert.deepEqual(pixelAt(16, 16), [0, 0, 255]);
+});
+
 test("repair skips short sequences and open overlays but extends scenes with fixed overlays", t => {
   const card = {kind: "card", frames: 4, title: "s1"};
   const {project} = sequenceFixture(t, [

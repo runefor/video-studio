@@ -288,7 +288,7 @@ function sceneVideo({ cwd, scene, plan, copy, assetsDir, w, h, index, fonts, sho
         filters = [];
         const alphaFilter = opacity < 1 ? `,colorchannelmixer=aa=${opacity}` : "";
         graphChains.push(`[${inputId}:v:0]${cover.join(",")},format=rgba${alphaFilter},settb=1/${plan.fps},setpts=N+${start}[${ovPad}]`);
-        graphChains.push(`[${basePad}][${ovPad}]overlay=x=0:y=0:eof_action=pass:repeatlast=0:format=auto:enable='gte(n,${start})*lt(n,${end})'[${outPad}]`);
+        graphChains.push(`[${basePad}][${ovPad}]overlay=x=0:y=0:eof_action=pass:repeatlast=0:format=gbrp:enable='gte(n,${start})*lt(n,${end})'[${outPad}]`);
         currentPad = outPad;
         overlayIndex++;
       }
@@ -334,7 +334,7 @@ function sceneVideo({ cwd, scene, plan, copy, assetsDir, w, h, index, fonts, sho
       input.push(...stillInput(join(assetsDir, logo)));
       graphChains.push(`[${currentPad}]${filters.join(",")}[base]`);
       graphChains.push(`[${logoInputId}:v:0]scale=${box.width}:${box.height}:force_original_aspect_ratio=decrease[logo]`);
-      graphChains.push(`[base][logo]overlay=x=${box.x}:y=${box.y}:repeatlast=1[out]`);
+      graphChains.push(`[base][logo]overlay=x=${box.x}:y=${box.y}:repeatlast=1:format=gbrp[out]`);
     } else {
       graphChains.push(`[${currentPad}]${filters.join(",")}[out]`);
     }
