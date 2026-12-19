@@ -12,6 +12,9 @@ const studioPackage = JSON.parse(readFileSync(new URL("../package.json", import.
 export const isHeadlessShellBinary = filePath =>
   Boolean(filePath) && /^(?:chrome-headless-shell|headless_shell)(?:\.exe)?$/i.test(basename(filePath));
 
+export const isBrowserHeaded = (env = process.env) =>
+  ["1", "true", "yes", "on"].includes(String(env.STUDIO_BROWSER_HEADED ?? "").trim().toLowerCase());
+
 function findCachedHeadlessShell(dir, depth = 0) {
   if (depth > 4 || !statSync(dir, {throwIfNoEntry: false})?.isDirectory()) return undefined;
   for (const entry of readdirSync(dir, {withFileTypes: true})) {

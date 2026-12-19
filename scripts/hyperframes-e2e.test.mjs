@@ -3,7 +3,8 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { isHeadlessShellBinary, localBrowser } from "./engine.mjs";
+import { buildCdpLaunchConfig, findChrome } from "../.agents/skills/motionmaxxing/scripts/_cdp.mjs";
+import { isBrowserHeaded, isHeadlessShellBinary, localBrowser } from "./engine.mjs";
 import {
   analyzeRgbaAlphaEdge,
   buildChromeSmokeFlags,
@@ -13,6 +14,11 @@ import {
 } from "./smoke-hyperframes.mjs";
 
 test("smoke options default to focus-safe headless mode and only enable GUI window on explicit request", () => {
+  assert.equal(isBrowserHeaded({}), false);
+  assert.equal(isBrowserHeaded({ STUDIO_BROWSER_HEADED: "0" }), false);
+  assert.equal(isBrowserHeaded({ STUDIO_BROWSER_HEADED: "1" }), true);
+  assert.equal(isBrowserHeaded({ STUDIO_BROWSER_HEADED: "true" }), true);
+
   const def = resolveSmokeOptions([], {});
   assert.equal(def.headed, false);
   assert.equal(def.holdSeconds, 0);
@@ -37,25 +43,36 @@ test("smoke options default to focus-safe headless mode and only enable GUI wind
   assert.throws(() => resolveSmokeOptions(["--hold-seconds", "-1"], {}), { code: "INVALID_ARGS" });
 });
 
-test("buildChromeSmokeFlags prevents focus stealing by default and enables window bringToFront only when headed", () => {
-  const headless = buildChromeSmokeFlags({ headed: false, userDataDir: "/tmp/p", width: 1080, height: 1080 });
-  assert.equal(headless.bringToFront, false);
-  assert.equal(headless.windowsHide, true);
-  assert.ok(headless.flags.includes("--headless=new"));
-  assert.ok(headless.flags.includes("--no-startup-window"));
-  assert.ok(headless.flags.includes("--silent-launch"));
+test("both smoke-hyperframes and _cdp.mjs omit Page.bringToFront and apply headless focus protection by default", () => {
+  const smokeHeadless = buildChromeSmokeFlags({ headed: false, userDataDir: "/tmp/p", width: 1080, height: 1080 });
+  const cdpHeadless = buildCdpLaunchConfig({ headless: true, userDataDir: "/tmp/p", width: 1080, height: 1080 });
+  for (const cfg of [smokeHeadless, cdpHeadless]) {
+    assert.equal(cfg.bringToFront, false);
+    assert.equal(cfg.windowsHide, true);
+    assert.ok(cfg.flags.includes("--headless=new"));
+    assert.ok(cfg.flags.includes("--no-startup-window"));
+    assert.ok(cfg.flags.includes("--silent-launch"));
+  }
 
-  const headed = buildChromeSmokeFlags({ headed: true, userDataDir: "/tmp/p", width: 1080, height: 1080 });
-  assert.equal(headed.bringToFront, true);
-  assert.equal(headed.windowsHide, false);
-  assert.ok(!headed.flags.includes("--headless=new"));
-  assert.ok(!headed.flags.includes("--no-startup-window"));
-  assert.ok(!headed.flags.includes("--silent-launch"));
+  const smokeHeaded = buildChromeSmokeFlags({ headed: true, userDataDir: "/tmp/p", width: 1080, height: 1080 });
+  const cdpHeaded = buildCdpLaunchConfig({ headless: false, userDataDir: "/tmp/p", width: 1080, height: 1080 });
+  for (const cfg of [smokeHeaded, cdpHeaded]) {
+    assert.equal(cfg.bringToFront, true);
+    assert.equal(cfg.windowsHide, false);
+    assert.ok(!cfg.flags.includes("--headless=new"));
+    assert.ok(!cfg.flags.includes("--no-startup-window"));
+    assert.ok(!cfg.flags.includes("--silent-launch"));
+  }
 });
 
 test("browser resolution prefers cached chrome-headless-shell in headless mode and requires full GUI Chrome when headed", t => {
   const dir = mkdtempSync(join(tmpdir(), "studio-browser-pick-"));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const savedChromePath = process.env.CHROME_PATH;
+  t.after(() => {
+    if (savedChromePath === undefined) delete process.env.CHROME_PATH;
+    else process.env.CHROME_PATH = savedChromePath;
+    rmSync(dir, { recursive: true, force: true });
+  });
 
   const shellDir = join(dir, "cache", "chrome", "mac_arm-158.0.8127.88", "chrome-headless-shell-mac-arm64");
   mkdirSync(shellDir, { recursive: true });
@@ -85,11 +102,12 @@ test("browser resolution prefers cached chrome-headless-shell in headless mode a
   assert.equal(headedResolved.captureBrowserPath, shellBin);
   assert.equal(headedResolved.inspectBrowserPath, guiBin);
 
-  // If only chrome-headless-shell exists and no GUI Chrome exists anywhere, --headed fails explicitly:
-  assert.throws(
-    () => resolveSmokeBrowser({ HYPERFRAMES_BROWSER_PATH: shellBin, PATH: "" }, { headed: true }),
-    error => !localBrowser({ PATH: "" }, { gui: true }) ? error.code === "TOOL_UNAVAILABLE" : true,
-  );
+  // _cdp.mjs findChrome accepts headless-shell when headless=true, and skips headless-shell when headless=false:
+  process.env.CHROME_PATH = shellBin;
+  assert.equal(findChrome({ headless: true }), shellBin);
+  if (localBrowser({ PATH: "" }, { gui: true })) {
+    assert.notEqual(findChrome({ headless: false }), shellBin);
+  }
 });
 
 test("analyzeRgbaAlphaEdge counts transparent, semi-transparent, dirty zero-alpha and white-halo blowout pixels", () => {
@@ -116,7 +134,7 @@ test(
   "Chrome HyperFrames E2E smoke delivers lossless Hero3D + rain Straight RGBA8 and composites in FFmpeg gbrp",
   { skip: process.env.STUDIO_VERIFY_HYPERFRAMES_E2E !== "1", timeout: 300_000 },
   async () => {
-    const headed = truthy(process.env.STUDIO_BROWSER_HEADED);
+    const headed = isBrowserHeaded(process.env);
     const result = await runHyperframesSmoke({ headed, holdSeconds: headed ? 3 : 0 });
     assert.equal(result.status, "ok");
     assert.equal(result.focusSafeHeadless, !headed);
@@ -124,7 +142,3 @@ test(
     assert.equal(result.shuffledSeekDeterministic, true);
   },
 );
-
-function truthy(v) {
-  return ["1", "true", "yes", "on"].includes(String(v ?? "").trim().toLowerCase());
-}

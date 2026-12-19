@@ -14,7 +14,7 @@ import { extname, isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs, promisify } from "node:util";
 import { PlanError } from "../src/prompt/scene-schema.mjs";
-import { hyperframesAssets, hyperframesPackage, isHeadlessShellBinary, localBrowser } from "./engine.mjs";
+import { hyperframesAssets, hyperframesPackage, isBrowserHeaded, isHeadlessShellBinary, localBrowser } from "./engine.mjs";
 import { heroRuntimeFiles } from "./hyperframes-hero-assets.mjs";
 import { inspectPng } from "./motion-result.mjs";
 import { decodePngPixels, encodeCanonicalPng } from "./png-canonical.mjs";
@@ -35,8 +35,6 @@ export const smokeUsage = `npm run smoke:hyperframes -- [옵션]
   --keep                 종료 후에도 임시 스모크 폴더 삭제 생략
   --json                 결과 요약을 JSON으로 출력
   --help                 이 도움말 표시`;
-
-const truthyEnv = value => ["1", "true", "yes", "on"].includes(String(value ?? "").trim().toLowerCase());
 
 export function resolveSmokeOptions(argv = [], env = process.env) {
   let values;
@@ -65,7 +63,7 @@ export function resolveSmokeOptions(argv = [], env = process.env) {
   if (values.headed && values.headless) {
     throw new PlanError("INVALID_ARGS", "Specify either --headed or --headless, not both.");
   }
-  const headed = values.headless ? false : Boolean(values.headed || truthyEnv(env.STUDIO_BROWSER_HEADED));
+  const headed = values.headless ? false : Boolean(values.headed || isBrowserHeaded(env));
   if (values["wait-close"] && !headed) {
     throw new PlanError("INVALID_ARGS", "--wait-close requires --headed (or STUDIO_BROWSER_HEADED=1).");
   }

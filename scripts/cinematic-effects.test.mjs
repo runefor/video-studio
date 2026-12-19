@@ -11,7 +11,7 @@ import { effectSeed, glassCenter, glassHighlight, glassOffset, random, sampleRai
 import { validatePlan } from "../src/prompt/plan.mjs";
 import { requireRenderCapabilities } from "../src/prompt/render-contract.mjs";
 import { discoverTechniques, effectParameters } from "../src/prompt/techniques.mjs";
-import { localBrowser } from "./engine.mjs";
+import { isBrowserHeaded, localBrowser } from "./engine.mjs";
 import { applyTechnique } from "./history.mjs";
 import { glassFilter, scanFilter } from "./render-ffmpeg.mjs";
 
@@ -210,8 +210,9 @@ test("HyperFrames renders every effect and repeats its pixels across shuffled se
 
     const snapshots = join(cwd, "private", "fx-01", "hyperframes");
     const page = join(snapshots, (await readdir(snapshots))[0], "index.html");
-    process.env.CHROME_PATH = localBrowser();
-    const chrome = await launchChrome({args: ["--allow-file-access-from-files"]});
+    const headed = isBrowserHeaded();
+    process.env.CHROME_PATH = localBrowser(process.env, {gui: headed});
+    const chrome = await launchChrome({headless: !headed, args: ["--allow-file-access-from-files"]});
     t.after(() => chrome.close());
     const tab = await chrome.newPage();
     await tab.goto(pathToFileURL(page).href, {timeout: 15_000});

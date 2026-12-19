@@ -59,7 +59,7 @@ With the same browser path, set `STUDIO_VERIFY_EFFECTS=1` before running `node -
 
 `npm run smoke:hyperframes` (or `STUDIO_VERIFY_HYPERFRAMES_E2E=1 node --test scripts/hyperframes-e2e.test.mjs`) verifies the complete lossless HyperFrames delivery and compositing loop: Hero3D `architecture` (`daylight` + `rack-focus` DOF) and `product-reveal` + `rain` → `render-result/1` (`png-sequence-rgba/1`) + `derivation/1` (`png-mov-rgba/1`, `-c:v copy`) → `editing.external-asset/1` (`--engine hyperframes`) → `receive-motion` + `place-sequence --overlay` → FFmpeg `format=gbrp` RGB24 composite → shuffled WebGL2 `hf-seek` determinism.
 
-By default, Chrome launches strictly headless (`--headless=new --no-startup-window --silent-launch`, preferring cached `chrome-headless-shell` when present and omitting `Page.bringToFront`) so running tests never steals window or keyboard focus. Pass `--headed` (or set `STUDIO_BROWSER_HEADED=1`) only when you explicitly want a visible Chrome monitor window (`--hold-seconds <N>`, default `5`, or `--wait-close`).
+By default, Chrome launches strictly headless (`--headless=new --no-startup-window --silent-launch`, preferring cached `chrome-headless-shell` when present and omitting `Page.bringToFront`) across `smoke:hyperframes`, `hero3d-browser.test.mjs` and `cinematic-effects.test.mjs` so running browser checks never steals window or keyboard focus. Pass `--headed` to `smoke:hyperframes` (or set `STUDIO_BROWSER_HEADED=1` for any of the browser checks) only when you explicitly want a visible Chrome window (`--hold-seconds <N>`, default `5`, or `--wait-close` on `smoke:hyperframes`).
 
 ## Visual regression and benchmark
 
