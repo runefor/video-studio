@@ -83,6 +83,8 @@ function sceneTitles(text, literal) {
   return titles;
 }
 
+export const readingWeight = title => title ? Math.max(0.8, readingSeconds(title) + 0.35) : 1;
+
 // Allocate integer frames proportionally to positive weights while guaranteeing >= 1 frame per scene
 // and exact preservation of totalFrames.
 export function allocateWeightedFrames(totalFrames, weights) {
@@ -112,7 +114,7 @@ export function planBrief(prompt, options = {}, defaults = {}) {
   const fps = Number(options.fps ?? frameRate.exec(instructions)?.[1] ?? 30);
   if (![25, 30].includes(fps)) throw new Error('fps must be 25 or 30');
   const match = duration.exec(instructions);
-  const readingWeights = titles.map(title => title ? Math.max(0.8, readingSeconds(title) + 0.35) : 1);
+  const readingWeights = titles.map(readingWeight);
   const evenDefault = titles.length === 1 ? (defaults.seconds ?? 4) : Math.min(300, Math.max(defaults.seconds ?? 0, titles.length * 4));
   const defaultSeconds = pacing === 'reading'
     ? Math.min(300, Math.max(evenDefault, Math.ceil(readingWeights.reduce((sum, weight) => sum + weight, 0))))
