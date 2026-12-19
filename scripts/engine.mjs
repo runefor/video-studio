@@ -1,13 +1,29 @@
 // Resolve the pinned local CLI directly so spaces and shell metacharacters stay literal on all platforms.
 import { execFile, spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { createRequire } from "node:module";
-import { delimiter, dirname, join, resolve } from "node:path";
+import { basename, delimiter, dirname, join, resolve } from "node:path";
 import { PlanError } from "../src/prompt/scene-schema.mjs";
 
 const require = createRequire(import.meta.url);
 const studioPackage = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
+
+export const isHeadlessShellBinary = filePath =>
+  Boolean(filePath) && /^(?:chrome-headless-shell|headless_shell)(?:\.exe)?$/i.test(basename(filePath));
+
+function findCachedHeadlessShell(dir, depth = 0) {
+  if (depth > 4 || !statSync(dir, {throwIfNoEntry: false})?.isDirectory()) return undefined;
+  for (const entry of readdirSync(dir, {withFileTypes: true})) {
+    const full = join(dir, entry.name);
+    if (entry.isFile() && isHeadlessShellBinary(full)) return full;
+    if (entry.isDirectory()) {
+      const nested = findCachedHeadlessShell(full, depth + 1);
+      if (nested) return nested;
+    }
+  }
+  return undefined;
+}
 
 export function hyperframesPackage() {
   const file = require.resolve("hyperframes/package.json");
@@ -27,9 +43,22 @@ export function hyperframesAssets(style) {
   ];
 }
 
-export function localBrowser(env = process.env) {
-  const configured = env.HYPERFRAMES_BROWSER_PATH || env.PRODUCER_HEADLESS_SHELL_PATH || env.PUPPETEER_EXECUTABLE_PATH;
-  if (configured) return configured;
+export function localBrowser(env = process.env, {gui = false} = {}) {
+  if (!gui) {
+    const configured = env.PRODUCER_HEADLESS_SHELL_PATH || env.HYPERFRAMES_BROWSER_PATH || env.PUPPETEER_EXECUTABLE_PATH;
+    if (configured) return configured;
+    const cacheDir = env.HYPERFRAMES_CACHE_DIR || resolve("node_modules", ".cache", "hyperframes");
+    const headlessShell = findCachedHeadlessShell(join(cacheDir, "chrome"));
+    if (headlessShell) return headlessShell;
+  } else {
+    const guiConfigured = [
+      env.HYPERFRAMES_GUI_BROWSER_PATH,
+      env.CHROME_PATH,
+      env.HYPERFRAMES_BROWSER_PATH,
+      env.PUPPETEER_EXECUTABLE_PATH,
+    ].find(candidate => candidate && !isHeadlessShellBinary(candidate) && existsSync(candidate));
+    if (guiConfigured) return guiConfigured;
+  }
   const paths = (env.PATH ?? "").split(delimiter).filter(Boolean);
   const names = process.platform === "win32" ? ["chrome.exe", "chromium.exe"] : ["chromium", "chromium-browser", "google-chrome"];
   const candidates = paths.flatMap(dir => names.map(name => join(dir, name)));
@@ -39,7 +68,7 @@ export function localBrowser(env = process.env) {
       candidates.push(join(dir, "Google", "Chrome", "Application", "chrome.exe"));
     }
   }
-  return candidates.find(path => existsSync(path));
+  return candidates.find(path => (!gui || !isHeadlessShellBinary(path)) && existsSync(path));
 }
 
 function hyperframesEnv() {

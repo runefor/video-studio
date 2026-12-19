@@ -65,3 +65,5 @@ npm run studio -- render video-01
 음성을 합성한 실제 길이로 자막의 시작·끝 프레임을 정합니다. 장면이 짧으면 해당 장면의 `frames`를 늘리고 다시 합성합니다. 생성 후 원고, 장면 순서, 길이 또는 FPS를 바꾸면 합성을 다시 실행합니다. 녹음해 둔 음성은 `voiceover`에 연결하고 장면마다 `captions`에 `key`, `startFrame`, `endFrame`을 넣을 수 있습니다. FFmpeg 완성본은 `out/<slug>/ffmpeg.mp4`에 저장됩니다.
 
 같은 장면표를 HyperFrames에서 내보내려면 `node scripts/studio.mjs render video-01 --engine hyperframes`를 실행합니다. HyperFrames가 FFmpeg를 찾지 못하면 `HYPERFRAMES_FFMPEG_PATH`와 `HYPERFRAMES_FFPROBE_PATH`에 각 실행 파일의 절대 경로를 지정합니다.
+
+Hero3D(`rack-focus` DOF)·파티클(`rain`) 투명 `render-result/1` 전달부터 FFmpeg `format=gbrp` 무손실 오버레이 합성까지의 전체 Chrome E2E 스모크 검증은 `npm run smoke:hyperframes`로 실행합니다. 기본값은 100% 헤드리스(`--headless=new`, `Page.bringToFront` 생략)로 동작해 작업 중인 화면 포커스를 빼앗지 않으며, 브라우저 창을 직접 눈으로 확인하고 싶을 때만 `npm run smoke:hyperframes -- --headed`(또는 `STUDIO_BROWSER_HEADED=1`, 창 유지 `--hold-seconds 10` / `--wait-close`)를 지정합니다.
