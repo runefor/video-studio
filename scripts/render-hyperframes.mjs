@@ -325,7 +325,8 @@ export async function renderHyperframesSequence({plan, copy, assetsDir, rawDir, 
     "--browser-timeout", "30",
     "--player-ready-timeout", "30000",
     "--protocol-timeout", "30000",
-  ], {timeoutMs: jobMs});
+  // Studio deliver reserves stdout for the JSON receipt.
+  ], {timeoutMs: jobMs, stdout: process.stderr});
   return dir;
 }
 

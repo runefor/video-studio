@@ -118,10 +118,10 @@ function terminateRenderTree(child) {
   }
 }
 
-export async function runHyperframesJob(args, {timeoutMs = 15 * 60_000} = {}) {
+export async function runHyperframesJob(args, {timeoutMs = 15 * 60_000, stdout = "inherit"} = {}) {
   const {cli} = hyperframesPackage();
   const child = spawn(process.execPath, [cli, ...args], {
-    stdio: "inherit", env: hyperframesEnv(), detached: process.platform !== "win32", windowsHide: true,
+    stdio: ["inherit", stdout, "inherit"], env: hyperframesEnv(), detached: process.platform !== "win32", windowsHide: true,
   });
   let interruption, terminated;
   function interrupt(code, message, exitCode) {
