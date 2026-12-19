@@ -8,7 +8,7 @@ import { cameraPose, cameraProgress } from "../src/prompt/camera.mjs";
 import { narrationFingerprint, validateCopy, validatePlan } from "../src/prompt/plan.mjs";
 import { formatCopyTable } from "../src/shared/copy-table.mjs";
 import { undoPlan } from "./history.mjs";
-import { assembleNarration, discoverNarrationBackend, narrateProject, parseMacVoices, sanitizeMacSpeechText } from "./narrate.mjs";
+import { assembleNarration, discoverNarrationBackend, narrateProject, parseMacVoices, sanitizeMacSpeechText, windowsSpeechArgs } from "./narrate.mjs";
 import { preflightRender } from "./render-preflight.mjs";
 import { renderFFmpeg } from "./render-ffmpeg.mjs";
 
@@ -190,4 +190,21 @@ exec ffmpeg -nostdin -v error -f lavfi -i "sine=frequency=440:duration=0.4:sampl
 
   undoPlan(project);
   assert.deepEqual(JSON.parse(readFileSync(planFile, "utf8")), initialPlan);
+});
+
+test("Windows passes the requested SAPI name as a single PowerShell argument", () => {
+  const backend = discoverNarrationBackend({platform: "win32", requested: " Microsoft Zira Desktop "});
+  const args = windowsSpeechArgs("input.json", "audio", backend.voice);
+  assert.deepEqual(args.slice(-2), ["-VoiceName", "Microsoft Zira Desktop"]);
+});
+
+test("Windows SAPI rejects an unavailable voice instead of recording Heami", {skip: process.platform !== "win32"}, t => {
+  const dir = mkdtempSync(join(tmpdir(), "studio-sapi-"));
+  t.after(() => rmSync(dir, {recursive: true, force: true}));
+  const input = join(dir, "input.json");
+  writeFileSync(input, JSON.stringify(["test"]));
+  const result = spawnSync("powershell.exe", windowsSpeechArgs(input, dir, "Missing Studio Voice"), {encoding: "utf8"});
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /SAPI voice not installed: Missing Studio Voice/);
+  assert.equal(existsSync(join(dir, "cue-0.wav")), false);
 });

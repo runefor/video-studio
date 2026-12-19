@@ -143,6 +143,11 @@ function decodePcm(file) {
   ]);
 }
 
+export function windowsSpeechArgs(input, directory, voice) {
+  const script = fileURLToPath(new URL("./synthesize-korean.ps1", import.meta.url));
+  return ["-NoProfile", "-NonInteractive", "-File", script, "-InputFile", input, "-Directory", directory, "-VoiceName", voice];
+}
+
 function synthesize(keys, copy, options = {}) {
   const requested = options.voice ?? process.env.VIDEO_STUDIO_VOICE;
   const backend = discoverNarrationBackend({requested});
@@ -156,8 +161,7 @@ function synthesize(keys, copy, options = {}) {
       files = keys.map((_, index) => join(temp, `cue-${index}.wav`));
       cleanup.push(...files);
       writeFileSync(input, JSON.stringify(keys.map(key => copy[key])), {mode: 0o600});
-      const script = fileURLToPath(new URL("./synthesize-korean.ps1", import.meta.url));
-      run("powershell.exe", ["-NoProfile", "-NonInteractive", "-File", script, "-InputFile", input, "-Directory", temp]);
+      run("powershell.exe", windowsSpeechArgs(input, temp, backend.voice));
     } else if (backend.provider === "macos-say") {
       files = keys.map((key, index) => {
         const textFile = join(temp, `cue-${index}.txt`);
