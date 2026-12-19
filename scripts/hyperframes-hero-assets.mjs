@@ -29,10 +29,11 @@ export function heroRuntimeFiles(useMotion = false) {
   ];
 }
 
-export function heroScript(scenes, {width, height, fps}, {seed, quality, useMotion}) {
+export function heroScript(scenes, {width, height, fps}, {seed, quality, useMotion, transparent = false}) {
   if (!scenes.length) return "";
   const {setupMs, frameMs} = renderTiers[quality];
-  const config = {scenes, width, height, fps: {numerator: fps, denominator: 1}, seed, quality, setupMs, frameMs};
+  const resolvedScenes = transparent ? scenes.map(scene => ({...scene, transparent: true})) : scenes;
+  const config = {scenes: resolvedScenes, width, height, fps: {numerator: fps, denominator: 1}, seed, quality, setupMs, frameMs};
   return `<script>
 window.__hf = window.__hf || {};
 window.__hf.buildReady = window.__hf.buildReady || {};

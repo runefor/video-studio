@@ -35,7 +35,11 @@ export const validatePlan = (props) => {
     checkAsset(scene.video, assetRules);
     checkAsset(scene.sequence, assetRules);
     const fields = [scene.title, scene.body, ...(scene.narration ?? []), ...(scene.captions ?? []).map(cue => cue.key)].filter(key => key !== undefined);
-    const hasVisualLayer = scene.layers?.some(layer => layer.kind === "model" || layer.kind === "overlay");
+    const generativeEffects = new Set(["rain", "snow", "optical-scan"]);
+    const hasVisualLayer = scene.layers?.some(layer =>
+      layer.kind === "model" || layer.kind === "overlay" ||
+      (layer.kind === "adjustment" && layer.effects?.some(effect => generativeEffects.has(effect.kind))),
+    );
     if (!fields.length && !backgrounds.length && !hasVisualLayer && !(props.logo && i === props.scenes.length - 1)) {
       throw new Error(`${label} needs text or media`);
     }

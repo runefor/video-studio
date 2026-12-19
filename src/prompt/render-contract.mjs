@@ -19,28 +19,73 @@ export const editingProfile = Object.freeze({
   alphaMode: "opaque", bitDepth: 8, audio: "none",
   color: Object.freeze({primaries: "unspecified", transfer: "unspecified", matrix: "gbr", range: "full"}),
 });
+export const renderResultProfiles = Object.freeze({
+  "png-sequence-rgb/1": Object.freeze({
+    kind: "render-result-sequence", profile: "png-sequence-rgb/1", container: "png-sequence",
+    codec: "png", pixelFormat: "rgb24", alphaMode: "opaque", alpha: "none", bitDepth: 8, audio: "none",
+    color: Object.freeze({primaries: "unspecified", transfer: "unspecified", matrix: "gbr", range: "full"}),
+  }),
+  "png-sequence-rgba/1": Object.freeze({
+    kind: "render-result-sequence", profile: "png-sequence-rgba/1", container: "png-sequence",
+    codec: "png", pixelFormat: "rgba", alphaMode: "straight", alpha: "straight", bitDepth: 8, audio: "none",
+    color: Object.freeze({primaries: "unspecified", transfer: "unspecified", matrix: "gbr", range: "full"}),
+  }),
+});
 const editingMaxFrames = 1500;
+const sequenceMaxPixels = 4 * 1024 ** 3;
+
+function requireSilentBoundedDelivery(plan, engine, metadata, target) {
+  const {durationInFrames, width = 1080, height = 1080} = metadata;
+  const refuse = (field, requested, message, extra = {}) => {
+    throw new PlanError("UNSUPPORTED_PROFILE", message, {target, engine, field, requested, ...extra});
+  };
+  if (!Object.hasOwn(adapters, engine)) {
+    refuse("engine", engine, `Unsupported engine ${engine}. Deliver with --engine ffmpeg or --engine hyperframes.`);
+  }
+  const audio = ["music", "voiceover"].filter(role => plan[role]);
+  if (plan.scenes?.some(scene => scene.narration?.length) && !audio.includes("narration")) audio.push("narration");
+  if (audio.length) {
+    refuse("audio", audio, `${target} delivery accepts silent video with no audio streams. Remove ${audio.join(" and ")} from video.json for the hand-off and add sound in the editor; Studio does not drop audio silently.`);
+  }
+  if (durationInFrames > editingMaxFrames) {
+    throw new PlanError("RESOURCE_LIMIT", `${target} accepts up to ${editingMaxFrames} frames per asset; this plan has ${durationInFrames}. Split it into shorter projects.`, {
+      target, engine, frames: durationInFrames, maxFrames: editingMaxFrames,
+    });
+  }
+  if (durationInFrames * width * height > sequenceMaxPixels) {
+    throw new PlanError("RESOURCE_LIMIT", `${width}×${height} over ${durationInFrames} frames exceeds the 4 GiPx lossless sequence budget`, {
+      target, engine, width, height, frames: durationInFrames, maxPixels: sequenceMaxPixels,
+    });
+  }
+  if (plan.scenes?.length) requireRenderCapabilities({...plan, requirements: {...plan.requirements, output: undefined}}, engine, {durationInFrames, width, height});
+  return refuse;
+}
 
 // Studio never retimes, transcodes or drops audio to fit the hand-off; it refuses before rendering.
-export function requireEditingDelivery(plan, engine, {durationInFrames}) {
-  const refuse = (field, requested, message) => {
-    throw new PlanError("UNSUPPORTED_PROFILE", message, {target: "editing", engine, field, requested});
-  };
-  if (engine !== "ffmpeg") {
-    refuse("engine", engine, `${engine} renders H.264 MP4 only. Editing needs lossless PNG in MOV: deliver with --engine ffmpeg.`);
-  }
+export function requireEditingDelivery(plan, engine, metadata) {
+  const refuse = requireSilentBoundedDelivery(plan, engine, metadata, "editing");
   if (plan.fps !== 25) {
     refuse("fps", plan.fps, `Shotcut hand-off renders must be 25 fps, this plan is ${plan.fps} fps. Set "fps": 25 in video.json (or make with --fps 25) and retime the scenes; Studio does not retime.`);
   }
-  const audio = ["music", "voiceover"].filter(role => plan[role]);
-  if (audio.length) {
-    refuse("audio", audio, `editing.external-asset/1 accepts video with no audio streams. Remove ${audio.join(" and ")} from video.json for the hand-off and add sound in the editor; Studio does not drop audio silently.`);
+}
+
+export function requireRenderResultDelivery(plan, engine, metadata, profileName = "png-sequence-rgb/1") {
+  const refuse = requireSilentBoundedDelivery(plan, engine, metadata, "render-result");
+  if (!Object.hasOwn(renderResultProfiles, profileName)) {
+    refuse("profile", profileName, `Unsupported render-result profile ${JSON.stringify(profileName)}. Choose png-sequence-rgb/1 or png-sequence-rgba/1.`);
   }
-  if (durationInFrames > editingMaxFrames) {
-    throw new PlanError("RESOURCE_LIMIT", `Editing accepts up to ${editingMaxFrames} frames per asset (60 s at 25 fps); this plan has ${durationInFrames}. Split it into shorter projects.`, {
-      target: "editing", engine, frames: durationInFrames, maxFrames: editingMaxFrames,
-    });
+  const spec = renderResultProfiles[profileName];
+  if (spec.alphaMode === "straight") {
+    if (engine !== "hyperframes") {
+      refuse("profile", profileName, `${engine} cannot render transparent RGBA sequences; deliver with --engine hyperframes.`, {eligible: ["hyperframes"]});
+    }
+    const opaqueScene = plan.scenes?.find(scene => scene.image || scene.video);
+    if (opaqueScene) {
+      refuse("background", opaqueScene.id ?? "scene",
+        `Scene ${opaqueScene.id ?? ""} uses an opaque image or video background, which fills alpha=255 everywhere. Remove background media or use png-sequence-rgb/1.`);
+    }
   }
+  return spec;
 }
 // Raster is the only shading method: each frame is drawn once, without sample accumulation.
 // Both tiers bound browser work with setup/frame deadlines; export adds the producer job deadline.
