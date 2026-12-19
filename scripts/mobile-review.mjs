@@ -1,9 +1,11 @@
 import { spawnSync } from "node:child_process";
 import { resolve } from "node:path";
 import { validateCopy, validatePlan } from "../src/prompt/plan.mjs";
+import { PlanError } from "../src/prompt/scene-schema.mjs";
 import { readingSeconds } from "../src/shared/reading-time.mjs";
 import { loadProject } from "./projects.mjs";
 import { logoBox, sceneTextLayout } from "./render-ffmpeg.mjs";
+import { collectSequenceAssets } from "./sequence-assets.mjs";
 import { reviewVoiceMix } from "./voice-review.mjs";
 
 function probeVideo(file) {
@@ -54,6 +56,19 @@ function layoutIssues(blocks, w, h, scene, duration, logo) {
   return {issues, requiredSeconds};
 }
 
+function extensionBlocker(plan, scene, frames, assetsDir) {
+  if (plan.narrationSync) return "내레이션 동기화(narrationSync)가 활성화되어 있어 길이 연장 후 studio narrate 재실행이 필요합니다.";
+  // Fixed overlay windows do not grow with the scene.
+  const layers = scene.layers?.filter(layer => layer.kind === "overlay" && layer.endFrame === undefined);
+  if (!scene.sequence && !layers?.length) return;
+  try {
+    collectSequenceAssets({slug: plan.slug, scenes: [{...scene, frames, layers}]}, assetsDir);
+  } catch (error) {
+    if (!(error instanceof PlanError)) throw error;
+    return `장면을 ${frames}프레임으로 늘리려면 PNG 시퀀스를 확인하세요. ${error.message}`;
+  }
+}
+
 function hasActiveMotion(scene) {
   return Boolean((scene.technique && scene.technique !== "locked") || scene.video || scene.sequence ||
     scene.layers?.some(layer => layer.kind === "model" || layer.kind === "overlay" || layer.effects?.length));
@@ -94,16 +109,14 @@ export function reviewMobile(project, output) {
     issues.push(...layout.issues);
     if (layout.requiredSeconds > 0) {
       const toFrames = Math.max(scene.frames + 1, Math.ceil((layout.requiredSeconds + 0.3) * plan.fps));
-      const lockedByNarration = Boolean(plan.narrationSync);
+      const blocker = extensionBlocker(plan, scene, toFrames, assetsDir);
       actions.push({
         code: "extend-scene",
-        safeToAutoRun: !lockedByNarration,
+        safeToAutoRun: !blocker,
         scene: i + 1,
         fromFrames: scene.frames,
         toFrames,
-        reason: lockedByNarration
-          ? "내레이션 동기화(narrationSync)가 활성화되어 있어 길이 연장 후 studio narrate 재실행이 필요합니다."
-          : `예상 읽기 시간(${layout.requiredSeconds.toFixed(1)}초)을 확보하도록 장면 길이를 연장합니다.`,
+        reason: blocker ?? `예상 읽기 시간(${layout.requiredSeconds.toFixed(1)}초)을 확보하도록 장면 길이를 연장합니다.`,
       });
     }
     for (const issue of layout.issues) {

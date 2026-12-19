@@ -1,6 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { copyFileSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { constants, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 
 import { cameraEase, cameraPose } from "../src/prompt/camera.mjs";
@@ -183,7 +183,8 @@ function stageSequenceFrames(cwd, folder, files) {
   mkdirSync(dir, {recursive: true});
   files.forEach((source, i) => {
     const dest = join(dir, `frame-${String(i).padStart(6, "0")}.png`);
-    try { linkSync(source, dest); } catch { copyFileSync(source, dest); }
+    // Hard links change source ctime and invalidate A/B comparisons.
+    copyFileSync(source, dest, constants.COPYFILE_FICLONE);
   });
   return `${folder}/frame-%06d.png`;
 }
@@ -280,7 +281,7 @@ function sceneVideo({ cwd, scene, plan, copy, assetsDir, w, h, index, fonts, sho
         const basePad = `vbase${overlayIndex}`;
         const ovPad = `vov${overlayIndex}`;
         const outPad = `vcmp${overlayIndex}`;
-        graphChains.push(`[${currentPad}]${filters.join(",")}[${basePad}]`);
+        graphChains.push(`[${currentPad}]${filters.join(",") || "null"}[${basePad}]`);
         filters = [];
         const alphaFilter = opacity < 1 ? `,colorchannelmixer=aa=${opacity}` : "";
         graphChains.push(`[${inputId}:v:0]${cover.join(",")},format=rgba${alphaFilter},settb=1/${plan.fps},setpts=N+${start}[${ovPad}]`);

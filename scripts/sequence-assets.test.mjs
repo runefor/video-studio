@@ -8,6 +8,8 @@ import test from "node:test";
 import { crc32, deflateSync } from "node:zlib";
 import { editingProfile } from "../src/prompt/render-contract.mjs";
 import { formatCopyTable } from "../src/shared/copy-table.mjs";
+import { choose, createChoices } from "./choices.mjs";
+import { repairProject } from "./repair.mjs";
 import { undoPlan } from "./history.mjs";
 import { receiveMotionResult } from "./motion-result.mjs";
 import { placeSequence } from "./place-sequence.mjs";
@@ -235,4 +237,63 @@ test("FFmpeg renders RGB sequence backgrounds and windowed RGBA overlays accurat
   assert.equal(rejected.status, "rejected");
   assert.equal(rejected.errors[0].code, "STALE_INPUT");
   assert.ok(rejected.errors[0].paths.includes(`public/${slug}/ink-bg/shot_0003.png`));
+});
+
+function sequenceFixture(t, scenes) {
+  const cwd = mkdtempSync(join(tmpdir(), "studio-layers-"));
+  const previous = process.cwd();
+  process.chdir(cwd);
+  t.after(() => {
+    process.chdir(previous);
+    rmSync(cwd, {recursive: true, force: true});
+  });
+  const slug = "video-01";
+  const assetsDir = join(cwd, "public", slug);
+  const file = join(cwd, "private", slug, "video.json");
+  mkdirSync(join(cwd, "private", slug), {recursive: true});
+  const plan = {schemaVersion: 1, seed: 0, slug, engine: "ffmpeg", format: "square", style: "cinema", fps: 25, scenes};
+  writeFileSync(file, JSON.stringify(plan));
+  for (const [dir, color] of [["blue", [0, 0, 255]], ["red", [255, 0, 0, 255]], ["green", [0, 255, 0, 255]]]) {
+    mkdirSync(join(assetsDir, dir), {recursive: true});
+    for (let i = 0; i < 4; i++) writeFileSync(join(assetsDir, dir, i + ".png"), makeSolidPng(32, 32, color));
+  }
+  writeFileSync(join(assetsDir, "copy.md"), formatCopyTable({s1: "문구"}));
+  return {project: {kind: "prompt", slug, file}, assetsDir, plan, cwd};
+}
+
+const background = {id: "scene-1", kind: "sequence", sequence: "blue", frames: 4};
+const red = {id: "red-layer", kind: "overlay", sequence: "red"};
+
+test("sequence previews remain selectable until a source frame changes", {skip: !hasFfmpeg}, async t => {
+  const {project, assetsDir} = sequenceFixture(t, [{...background, layers: [red]}]);
+  const {id} = createChoices(project);
+  assert.deepEqual(await choose(project, "a", {id}), {id, choice: "a"});
+  writeFileSync(join(assetsDir, "red", "1.png"), makeSolidPng(32, 32, [0, 255, 0, 255]));
+  await assert.rejects(choose(project, "b", {id}), /비교 영상을 만든 뒤/);
+});
+
+test("adjacent overlays composite in order and restore the lower layer after the window", {skip: !hasFfmpeg}, t => {
+  const green = {id: "green-layer", kind: "overlay", sequence: "green", startFrame: 1, endFrame: 3};
+  const {plan, assetsDir, cwd} = sequenceFixture(t, [{...background, layers: [red, green]}]);
+  const output = join(cwd, "out", "layers.mov");
+  renderFFmpeg({plan, copy: {}, assetsDir, output, scale: 32 / 1080, showText: false, profile: editingProfile});
+  const pixels = execFileSync("ffmpeg", ["-v", "error", "-i", output, "-vf", "scale=1:1", "-pix_fmt", "rgb24", "-f", "rawvideo", "pipe:1"]);
+  assert.deepEqual([0, 1, 2, 3].map(i => pixels[i * 3 + 1] > 240), [false, true, true, false]);
+  assert.ok(pixels[0] > 240 && pixels[9] > 240);
+});
+
+test("repair skips short sequences and open overlays but extends scenes with fixed overlays", t => {
+  const card = {kind: "card", frames: 4, title: "s1"};
+  const {project} = sequenceFixture(t, [
+    {...background, title: "s1"},
+    {...card, id: "scene-2", layers: [red]},
+    {...card, id: "scene-3", layers: [{...red, id: "fixed", endFrame: 4}]},
+  ]);
+  for (const dryRun of [true, false]) {
+    const result = repairProject(project, {dryRun});
+    assert.deepEqual(result.skipped.filter(a => a.code === "extend-scene").map(a => a.scene), [1, 2]);
+    assert.deepEqual(result.applied.map(a => a.scene), [3]);
+    const scenes = JSON.parse(readFileSync(project.file)).scenes;
+    assert.deepEqual(scenes.map(s => s.frames), [4, 4, dryRun ? 4 : result.applied[0].toFrames]);
+  }
 });
