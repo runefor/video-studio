@@ -20,7 +20,7 @@ Prompt assets live in `public/<slug>/`. Native HyperFrames projects keep their a
 - `npm run studio -- list | new hyperframes <slug> | preview <slug> | render <slug>` also handles native HyperFrames projects. Native renders go to `out/<slug>.mp4`.
 - `npm run verify` — ESLint and Node tests. Run before claiming completion.
 - `npm run lint` — ESLint check.
-- `npm run sfx -- ...` — sound-effects pass (Python via uv; `uv sync` once).
+- `npm run sfx -- ...` — sound-effects pass (Python via uv; `uv sync` once). For a prompt project, use `node scripts/studio.mjs sound <slug>` after `render`, and `verify <slug>` to check the reproduction records (see docs/architecture.md).
 - `npm run vedit -- ...` — the user's `video-editing` CLI (EDL → verified Shotcut project, requires `VIDEO_EDITING_HOME`).
 
 ## Skills

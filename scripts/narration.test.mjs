@@ -1,12 +1,14 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync, rmdirSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, rmdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 import { cameraPose, cameraProgress } from "../src/prompt/camera.mjs";
 import { narrationFingerprint, validateCopy, validatePlan } from "../src/prompt/plan.mjs";
-import { assembleNarration } from "./narrate.mjs";
+import { formatCopyTable } from "../src/shared/copy-table.mjs";
+import { undoPlan } from "./history.mjs";
+import { assembleNarration, discoverNarrationBackend, narrateProject, parseMacVoices, sanitizeMacSpeechText, windowsSpeechArgs } from "./narrate.mjs";
 import { preflightRender } from "./render-preflight.mjs";
 import { renderFFmpeg } from "./render-ffmpeg.mjs";
 
@@ -68,8 +70,34 @@ test("render preflight rejects narration that was planned but has not been gener
   assert.throws(() => preflightRender(plan, "ffmpeg", {metadata: validatePlan(plan)}), {code: "MISSING_NARRATION"});
 });
 
+test("cross-platform narration discovery selects Korean voices and neutralizes Apple speech directives", () => {
+  const macList = [
+    "Samantha            en_US    # Hello, my name is Samantha.",
+    "Yuna                ko_KR    # 안녕하세요. 제 이름은 유나입니다.",
+    "Yuna (Enhanced)     ko_KR    # 안녕하세요. 제 이름은 유나입니다.",
+  ].join("\n");
+  assert.equal(parseMacVoices(macList).length, 3);
+  assert.deepEqual(discoverNarrationBackend({platform: "darwin", listOutput: macList}),
+    {provider: "macos-say", voice: "Yuna (Enhanced)"});
+  assert.deepEqual(discoverNarrationBackend({platform: "darwin", requested: "yuna", listOutput: macList}),
+    {provider: "macos-say", voice: "Yuna"});
+  assert.throws(() => discoverNarrationBackend({platform: "darwin", requested: "MissingVoice", listOutput: macList}),
+    {code: "TOOL_UNAVAILABLE"});
+  assert.throws(() => discoverNarrationBackend({platform: "darwin", listOutput: "Samantha en_US # Hello"}),
+    {code: "TOOL_UNAVAILABLE"});
+  assert.deepEqual(discoverNarrationBackend({platform: "win32"}),
+    {provider: "windows-sapi", voice: "Microsoft Heami Desktop"});
+  assert.deepEqual(discoverNarrationBackend({platform: "linux", listOutput: " 5  ko             M  korean"}),
+    {provider: "linux-espeak-ng", voice: "ko"});
+  assert.throws(() => discoverNarrationBackend({platform: "linux", listOutput: ""}), {code: "TOOL_UNAVAILABLE"});
+  assert.ok(!sanitizeMacSpeechText("문구 [[rate 400]] 테스트").includes("[["));
+});
+
+const hasFfmpeg = spawnSync("ffmpeg", ["-version"]).status === 0;
+const hasDrawtext = hasFfmpeg && /drawtext/.test(spawnSync("ffmpeg", ["-hide_banner", "-filters"], {encoding: "utf8"}).stdout ?? "");
+
 test("FFmpeg burns Korean captions only within the inclusive-start, exclusive-end frame window", {
-  skip: spawnSync("ffmpeg", ["-version"]).status !== 0,
+  skip: !hasDrawtext,
 }, () => {
   const directory = mkdtempSync(join(tmpdir(), "studio-caption-"));
   const output = join(directory, "clip.mp4");
@@ -92,4 +120,91 @@ test("FFmpeg burns Korean captions only within the inclusive-start, exclusive-en
     rmSync(output, {force: true});
     rmdirSync(directory);
   }
+});
+
+test("narrateProject runs end to end on POSIX platforms, writes frame-synced captions and supports undo", {
+  skip: !hasFfmpeg || process.platform === "win32",
+}, t => {
+  const cwd = mkdtempSync(join(tmpdir(), "studio-posix-narrate-"));
+  const binDir = join(cwd, "bin");
+  mkdirSync(binDir, {recursive: true});
+  const toolName = process.platform === "darwin" ? "say" : "espeak-ng";
+  const fakeTts = join(binDir, toolName);
+  // Emit a deterministic 0.4 s 22050 Hz sine wave through ffmpeg whenever TTS synthesis is invoked.
+  const script = process.platform === "darwin"
+    ? `#!/bin/sh
+if [ "$1" = "-v" ] && [ "$2" = "?" ]; then
+  echo "Yuna                ko_KR    # 안녕하세요."
+  exit 0
+fi
+OUT=""
+while [ $# -gt 0 ]; do
+  if [ "$1" = "-o" ]; then OUT="$2"; shift 2; else shift; fi
+done
+exec ffmpeg -nostdin -v error -f lavfi -i "sine=frequency=440:duration=0.4:sample_rate=22050" -y "$OUT"
+`
+    : `#!/bin/sh
+if [ "$1" = "--voices=ko" ]; then
+  echo " 5  ko             M  korean"
+  exit 0
+fi
+OUT=""
+while [ $# -gt 0 ]; do
+  if [ "$1" = "-w" ]; then OUT="$2"; shift 2; else shift; fi
+done
+exec ffmpeg -nostdin -v error -f lavfi -i "sine=frequency=440:duration=0.4:sample_rate=22050" -y "$OUT"
+`;
+  writeFileSync(fakeTts, script);
+  chmodSync(fakeTts, 0o755);
+
+  const previousCwd = process.cwd();
+  const previousPath = process.env.PATH;
+  process.chdir(cwd);
+  process.env.PATH = `${binDir}${delimiter}${previousPath}`;
+  t.after(() => {
+    process.env.PATH = previousPath;
+    process.chdir(previousCwd);
+    rmSync(cwd, {recursive: true, force: true});
+  });
+
+  const slug = "video-01";
+  mkdirSync(join(cwd, "private", slug), {recursive: true});
+  mkdirSync(join(cwd, "public", slug), {recursive: true});
+  const planFile = join(cwd, "private", slug, "video.json");
+  const initialPlan = {
+    schemaVersion: 1, seed: 0, slug, engine: "ffmpeg", format: "square", style: "cinema", fps: 25,
+    scenes: [{id: "scene-1", kind: "card", frames: 50, narration: ["line-1"]}],
+  };
+  writeFileSync(planFile, JSON.stringify(initialPlan, null, 2) + "\n");
+  writeFileSync(join(cwd, "public", slug, "copy.md"), formatCopyTable({"line-1": "검증용 짧은 문장입니다."}));
+
+  const project = {kind: "prompt", slug, file: planFile};
+  const result = narrateProject(project);
+  assert.equal(result.provider, process.platform === "darwin" ? "macos-say" : "linux-espeak-ng");
+  assert.equal(result.cueCount, 1);
+  assert.ok(existsSync(result.path));
+  const updated = JSON.parse(readFileSync(planFile, "utf8"));
+  assert.ok(updated.voiceover?.endsWith(".wav"));
+  assert.match(updated.narrationSync, /^[a-f0-9]{64}$/);
+  assert.deepEqual(updated.scenes[0].captions, [{key: "line-1", startFrame: 10, endFrame: 20}]);
+
+  undoPlan(project);
+  assert.deepEqual(JSON.parse(readFileSync(planFile, "utf8")), initialPlan);
+});
+
+test("Windows passes the requested SAPI name as a single PowerShell argument", () => {
+  const backend = discoverNarrationBackend({platform: "win32", requested: " Microsoft Zira Desktop "});
+  const args = windowsSpeechArgs("input.json", "audio", backend.voice);
+  assert.deepEqual(args.slice(-2), ["-VoiceName", "Microsoft Zira Desktop"]);
+});
+
+test("Windows SAPI rejects an unavailable voice instead of recording Heami", {skip: process.platform !== "win32"}, t => {
+  const dir = mkdtempSync(join(tmpdir(), "studio-sapi-"));
+  t.after(() => rmSync(dir, {recursive: true, force: true}));
+  const input = join(dir, "input.json");
+  writeFileSync(input, JSON.stringify(["test"]));
+  const result = spawnSync("powershell.exe", windowsSpeechArgs(input, dir, "Missing Studio Voice"), {encoding: "utf8"});
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /SAPI voice not installed: Missing Studio Voice/);
+  assert.equal(existsSync(join(dir, "cue-0.wav")), false);
 });

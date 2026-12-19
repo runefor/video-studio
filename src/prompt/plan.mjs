@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { discoverTechniques, findTechnique } from "./techniques.mjs";
 import { checkAsset, checkVersionedPlan, PlanError, planVersion } from "./scene-schema.mjs";
 import { checkRequirements } from "./render-contract.mjs";
@@ -28,12 +29,16 @@ export const validatePlan = (props) => {
       const cameraIds = discoverTechniques().filter(entry => entry.kind === "camera").map(entry => entry.id);
       throw new PlanError("UNKNOWN_CAMERA", `${label}: use a camera technique from ${cameraIds.join(", ")}`);
     }
-    if (scene.image !== undefined && scene.video !== undefined) throw new Error(`${label} can have one background image or video`);
+    const backgrounds = [scene.image, scene.video, scene.sequence].filter(value => value !== undefined);
+    if (backgrounds.length > 1) throw new Error(`${label} can have one background image, video or sequence`);
     checkAsset(scene.image, assetRules);
     checkAsset(scene.video, assetRules);
+    checkAsset(scene.sequence, assetRules);
     const fields = [scene.title, scene.body, ...(scene.narration ?? []), ...(scene.captions ?? []).map(cue => cue.key)].filter(key => key !== undefined);
-    const hasModel = scene.layers?.some(layer => layer.kind === "model");
-    if (!fields.length && !scene.image && !scene.video && !hasModel && !(props.logo && i === props.scenes.length - 1)) throw new Error(`${label} needs text or media`);
+    const hasVisualLayer = scene.layers?.some(layer => layer.kind === "model" || layer.kind === "overlay");
+    if (!fields.length && !backgrounds.length && !hasVisualLayer && !(props.logo && i === props.scenes.length - 1)) {
+      throw new Error(`${label} needs text or media`);
+    }
     if (fields.some(k => typeof k !== "string" || !k.trim())) throw new Error(`${label} needs copy.md keys for its text`);
     return fields;
   });
@@ -55,7 +60,6 @@ export const validateCopy = (props, copy) => {
     throw new PlanError("STALE_NARRATION", "Narration text or timing changed. Run studio narrate again.");
   }
 };
-import { createHash } from "node:crypto";
 
 export function narrationFingerprint(plan, copy) {
   const scenes = plan.scenes.map(({id, frames, narration, captions}) => [

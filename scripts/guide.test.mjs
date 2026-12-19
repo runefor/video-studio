@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import {execFile} from "node:child_process";
-import {mkdtemp, readFile, rm} from "node:fs/promises";
+import {mkdtemp, readFile, rm, writeFile} from "node:fs/promises";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
 import {fileURLToPath} from "node:url";
@@ -22,6 +22,12 @@ test("a project can discover references offline and change just the selected sce
   const {path, keyword, references, recommended} = JSON.parse(stdout);
   assert.equal(keyword, "teacup");
   assert.ok(recommended.length && references.curated.length && references.searches.length);
+  assert.deepEqual(recommended.filter(item => item.applicable).map(item => [item.category, item.engines]),
+    recommended.filter(item => item.applicable).map(() => ["camera", ["ffmpeg", "hyperframes"]]));
+  const html = await readFile(path, "utf8");
+  for (const text of ["Background color tint", "조명·색", "3D 모델", "apply &lt;slug&gt; &lt;장면 번호&gt; tint --param color=#ec9a48"]) {
+    assert.ok(html.includes(text), text);
+  }
   assert.ok((await readFile(path, "utf8")).includes("Pinterest"));
   await run("apply", "video-01", "2", "push-in");
   const after = JSON.parse(await readFile(planFile, "utf8"));
@@ -34,4 +40,14 @@ test("a project can discover references offline and change just the selected sce
   await run("apply", "video-01", "2", "default");
   delete expected.scenes[1].technique;
   assert.deepEqual(JSON.parse(await readFile(planFile, "utf8")), expected);
+
+  await run("apply", "video-01", "2", "tint", "--param", "opacity=0.3", "--from", "0.2", "--to", "0.6");
+  const tinted = JSON.parse(await readFile(planFile, "utf8"));
+  assert.deepEqual(tinted.scenes[1].layers[0].effects, [{id: "scene-2-fx-tint", kind: "tint", startFrame: 6, endFrame: 18,
+    parameters: {color: "#ec9a48", opacity: 0.3}}]);
+  await assert.rejects(run("apply", "video-01", "2", "tint", "--param", "strength=1"), /color=#rrggbb opacity=0~1/);
+  await run("undo", "video-01");
+  assert.deepEqual(JSON.parse(await readFile(planFile, "utf8")), expected);
+  await writeFile(planFile, JSON.stringify({...expected, engine: "hyperframes"}));
+  await assert.rejects(run("apply", "video-01", "2", "tint"), /UNSUPPORTED_EFFECT.*"engine": "ffmpeg"/);
 });

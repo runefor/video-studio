@@ -1,4 +1,5 @@
 import { createFrameLifecycle, HeroFrameError } from "./frame-lifecycle.mjs";
+import { heroScene } from "./scene-presets.mjs";
 
 function checkContext(gl) {
   if (gl.isContextLost()) throw new HeroFrameError("DEVICE_LOST", "Hero3D WebGL context was lost");
@@ -36,7 +37,7 @@ async function completeDraw(gl, signal) {
   }
 }
 
-export function installHeroLayers({scenes, fps, width, height, seed, quality}, createHero, bindMotionCapture) {
+export function installHeroLayers({scenes, fps, width, height, seed, quality, setupMs, frameMs}, hero3d, bindMotionCapture) {
   const controller = new AbortController();
   const layers = scenes.map(scene => {
     const target = globalThis.document.getElementById(scene.canvas);
@@ -44,13 +45,16 @@ export function installHeroLayers({scenes, fps, width, height, seed, quality}, c
     canvas.addEventListener("webglcontextlost", () => {
       controller.abort(new HeroFrameError("DEVICE_LOST", "Hero3D WebGL context was lost"));
     }, {signal: controller.signal});
-    const stage = createFrameLifecycle({fps, width, height, seed, quality, signal: controller.signal},
+    const stage = createFrameLifecycle({fps, width, height, seed, quality, setupMs, frameMs, signal: controller.signal},
       async ({viewport, signal}) => {
-        const response = await fetch(localAsset(scene.asset), {signal, redirect: "error"});
-        if (!response.ok) throw new HeroFrameError("MISSING_ASSET", `Cannot load staged GLB for ${scene.canvas}: HTTP ${response.status}`);
-        const data = await response.arrayBuffer();
-        const hero = await createHero(canvas, {...viewport, signal, releaseContext: true,
-          envSize: 128, objects: [{id: "hero", kind: "gltf", data}]});
+        let data;
+        if (scene.asset) {
+          const response = await fetch(localAsset(scene.asset), {signal, redirect: "error"});
+          if (!response.ok) throw new HeroFrameError("MISSING_ASSET", `Cannot load staged GLB for ${scene.canvas}: HTTP ${response.status}`);
+          data = await response.arrayBuffer();
+        }
+        const {options, state} = heroScene(hero3d, scene, seed, data);
+        const hero = await hero3d.createHero3D(canvas, {...viewport, signal, releaseContext: true, envSize: 128, ...options});
         const gl = hero.renderer.getContext();
         let capture;
         try {
@@ -61,13 +65,10 @@ export function installHeroLayers({scenes, fps, width, height, seed, quality}, c
         }
         return {
           async render(frame, signal) {
-            const progress = scene.frames > 1 ? frame.index / (scene.frames - 1) : 0;
-            const [from, to] = scene.rotationY;
-            const angle = (from + (to - from) * progress) * (Math.PI / 180);
             const draw = async (time, drawSignal) => {
               drawSignal.throwIfAborted();
               checkContext(gl);
-              hero.renderAt(time, {objects: {hero: {rotation: [0, angle, 0]}}}, frame.index);
+              hero.renderAt(time, state(frame), frame.index);
               // Only the owned WebGL canvas must finish before capture.
               if (capture || quality === "export") await completeDraw(gl, drawSignal);
               checkContext(gl);

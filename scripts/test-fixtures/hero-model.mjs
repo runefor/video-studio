@@ -1,3 +1,23 @@
+import { createHash } from "node:crypto";
+
+// Bundle v1 manifest for this repository's own synthetic solid (MIT); mirrors the compiler's published contract.
+export function heroManifest(glb, edit = manifest => manifest) {
+  const sha256 = createHash("sha256").update(glb).digest("hex");
+  return Buffer.from(JSON.stringify(edit({
+    manifest_version: 1, asset_id: "hero-prop", profile: "static-prop-v1",
+    coordinate_space: {forward: "+Z", handedness: "right", meters_per_unit: 1, up: "+Y"},
+    geometry: {origin_m: [0, 0, 0], bounds_m: [[-1.2, -0.8, -0.95], [0.8, 1.15, 0.65]], mesh_parts: 1, triangles: 4},
+    formats: {glb: "asset.glb"},
+    materials: {metal: {name: "metal", maps: {}}},
+    provenance: {origin: "asset-forge-synthetic", license: "LicenseRef-AssetForge-Private",
+      blender: {version: "5.2.3", build_hash: "000000000000"}},
+    files: {"asset.glb": {sha256, size_bytes: glb.length, kind: "glb"},
+      "reports/geometry.json": {sha256: "0".repeat(64), size_bytes: 2, kind: "report"}},
+    validation: {geometry: {status: "pass", evidence: "reports/geometry.json"}, glb_import: {status: "pass", evidence: "reports/geometry.json"},
+      fbx_import: {status: "unsupported"}, unity: {status: "not_run"}, device: {status: "not_run"}},
+  })));
+}
+
 // Original asymmetric solid with flat normals and a metallic PBR material.
 export function heroGlb(edit = doc => doc) {
   const points = [[-1.2, -0.8, 0.65], [0.8, -0.65, 0.65], [0.05, 1.15, 0.4], [-0.45, -0.2, -0.95]];

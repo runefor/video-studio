@@ -13,12 +13,50 @@ const mp4 = {
   color: {primaries: "unspecified", transfer: "unspecified", matrix: "unspecified", range: "unspecified"},
 };
 const colorKeys = Object.keys(mp4.color);
+// Video Editing intake (editing.external-asset/1, opaque): lossless RGB PNG in MOV, video only.
+export const editingProfile = Object.freeze({
+  kind: "editing-external-asset", container: "mov", codec: "png", pixelFormat: "rgb24",
+  alphaMode: "opaque", bitDepth: 8, audio: "none",
+  color: Object.freeze({primaries: "unspecified", transfer: "unspecified", matrix: "gbr", range: "full"}),
+});
+const editingMaxFrames = 1500;
+
+// Studio never retimes, transcodes or drops audio to fit the hand-off; it refuses before rendering.
+export function requireEditingDelivery(plan, engine, {durationInFrames}) {
+  const refuse = (field, requested, message) => {
+    throw new PlanError("UNSUPPORTED_PROFILE", message, {target: "editing", engine, field, requested});
+  };
+  if (engine !== "ffmpeg") {
+    refuse("engine", engine, `${engine} renders H.264 MP4 only. Editing needs lossless PNG in MOV: deliver with --engine ffmpeg.`);
+  }
+  if (plan.fps !== 25) {
+    refuse("fps", plan.fps, `Shotcut hand-off renders must be 25 fps, this plan is ${plan.fps} fps. Set "fps": 25 in video.json (or make with --fps 25) and retime the scenes; Studio does not retime.`);
+  }
+  const audio = ["music", "voiceover"].filter(role => plan[role]);
+  if (audio.length) {
+    refuse("audio", audio, `editing.external-asset/1 accepts video with no audio streams. Remove ${audio.join(" and ")} from video.json for the hand-off and add sound in the editor; Studio does not drop audio silently.`);
+  }
+  if (durationInFrames > editingMaxFrames) {
+    throw new PlanError("RESOURCE_LIMIT", `Editing accepts up to ${editingMaxFrames} frames per asset (60 s at 25 fps); this plan has ${durationInFrames}. Split it into shorter projects.`, {
+      target: "editing", engine, frames: durationInFrames, maxFrames: editingMaxFrames,
+    });
+  }
+}
+// Raster is the only shading method: each frame is drawn once, without sample accumulation.
+// Both tiers bound browser work with setup/frame deadlines; export adds the producer job deadline.
+export const renderTiers = Object.freeze({
+  preview: Object.freeze({rendering: "raster", setupMs: 20_000, frameMs: 5_000, lateFrames: "skip"}),
+  export: Object.freeze({rendering: "raster", setupMs: 20_000, frameMs: 5_000, lateFrames: "fail", jobMs: 15 * 60_000, workers: 1}),
+});
 const toolKeys = [...new Set(Object.values(adapters).flatMap(adapter => adapter.tools)), "motion"];
 
 export function checkRequirements(requirements) {
   if (requirements === undefined) return;
-  checkShape(requirements, ["backend", "tools", "output", "maxPixels"], "Plan requirements");
-  const {backend, tools, output, maxPixels} = requirements;
+  checkShape(requirements, ["backend", "tools", "output", "maxPixels", "rendering"], "Plan requirements");
+  const {backend, tools, output, maxPixels, rendering} = requirements;
+  if (rendering !== undefined && (typeof rendering !== "string" || !/^[a-z][a-z0-9-]*$/.test(rendering))) {
+    throw new PlanError("INVALID_PLAN", "requirements.rendering must be a rendering method ID such as raster");
+  }
   if (backend !== undefined && (typeof backend !== "string" || !/^[a-z][a-z0-9-]*$/.test(backend))) {
     throw new PlanError("INVALID_PLAN", "requirements.backend must be a backend ID");
   }
@@ -53,7 +91,12 @@ function requireTechnique(kind, id, context) {
 
 export function requireRenderCapabilities(plan, engine, metadata) {
   const adapter = adapters[engine];
-  const {backend, tools = {}, output, maxPixels} = plan.requirements ?? {};
+  const {backend, tools = {}, output, maxPixels, rendering = "raster"} = plan.requirements ?? {};
+  if (rendering !== "raster") {
+    throw new PlanError("UNSUPPORTED_RENDERING", `${rendering} rendering is not available. Studio renders raster frames only; remove requirements.rendering, or render the shot elsewhere and use it as a scene video.`, {
+      engine, rendering, available: ["raster"], eligible: [],
+    });
+  }
   const models = heroModels(plan);
   const hasHeroBackend = models.length > 0 && engine === "hyperframes";
   const useMotion = hasHeroBackend && backend === motionHeroBackend;
@@ -86,6 +129,7 @@ export function requireRenderCapabilities(plan, engine, metadata) {
         }
         continue;
       }
+      if (layer.kind === "overlay") continue;
       for (const effect of layer.effects) {
         requireTechnique("effect", effect.kind, {engine, sceneId: scene.id, effectId: effect.id});
       }
@@ -110,6 +154,6 @@ export function requireRenderCapabilities(plan, engine, metadata) {
       }
     }
   }
-  return {engine, backend: selectedBackend, geometry: hasHeroBackend ? ["static-glb-color"] : adapter.geometry,
-    profile, width, height, toolNames};
+  return {engine, backend: selectedBackend, geometry: hasHeroBackend ? ["static-glb-color", "procedural-preset"] : adapter.geometry,
+    rendering, ...(engine === "hyperframes" && {quality: renderTiers}), profile, width, height, toolNames};
 }

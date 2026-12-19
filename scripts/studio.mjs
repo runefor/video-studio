@@ -10,29 +10,72 @@ import { engineName, preflightRender, projectEngine } from "./render-preflight.m
 import { runHyperframes } from "./engine.mjs";
 import { createProject, findProject, isTaken, listProjects, loadProject, readJSON, setSceneTechnique } from "./projects.mjs";
 
-const usage = `npm run studio -- make "프롬프트" [--engine ffmpeg|hyperframes] [--draft]
+const usage = `npm run studio -- make "프롬프트" [--engine ffmpeg|hyperframes] [--pacing even|reading] [--draft]
                   make --file <brief.txt|-> [--slug video-01] [--format portrait|landscape|square]
                        [--seconds 12] [--fps 25|30] [--style cinema|editorial|bold] [--technique <ID>]
-                       [--media <자료 폴더>] [--template product|event|highlights] [--choices]
-                  compare <slug> | choose <slug> A|B [--id <시안 ID>] [--draft]
+                       [--pacing even|reading] [--media <자료 폴더>] [--template product|event|highlights] [--choices]
+                  compare <slug> [--scene <장면 번호> --technique <ID> [--param <이름=값>]... [--from <초>] [--to <초>]]
+                  choose <slug> A|B [--id <시안 ID>] [--draft]
                   edit <slug> <장면 번호> [--seconds <초> | --add-seconds <초>] [--technique <ID>] [--no-compare]
-                  undo <slug> | review <slug> [--file <MP4>]
+                  undo <slug> | review <slug> [--file <MP4>] | repair <slug> [--dry-run] [--json]
                   guide "[요청]" [--project <slug>] [--search <공개 검색어>] [--pin <URL>] [--board <ID>] [--offline] [--no-clips] [--json]
-                  apply <slug> <장면 번호> <locked|push-in|pull-back|pan-right|cinematic-drift|default>
-                  narrate <slug>
+                  apply <slug> <장면 번호> <기법 ID|default> [--param <이름=값>]... [--from <초>] [--to <초>]
+                  narrate <slug> [--voice <음성 이름>] [--json]
+                  sound <slug> [--engine <engine>] [--music <public/<slug>/ 안의 파일> --music-source <출처> --music-license <라이선스>]
+                        [--use-case <게시처>] [--swaps <swaps.json>] [--allow-download]
+                  verify <slug> [--engine <engine>] [--json]
+                  receive-motion <Motion 결과 폴더> --out <새 폴더>
+                  place-sequence <slug> <장면 번호> <시퀀스 폴더> [--verification <verification.json> | --no-verification]
+                                 [--overlay [--id <ID>] [--from <초>] [--to <초>] [--opacity <0~1>]] [--json]
                   techniques [--engine <engine>]
                   preflight <slug> [--engine <engine>] [--json] | migrate <slug>
                   list | preview <slug> [--engine <engine>] | render <slug> [engine options]
+                  deliver <slug> --target editing [--engine ffmpeg] [--out <폴더>] [--no-verify]
                   new hyperframes <slug> [init options]`;
 const string = {type: "string"};
-async function compare(project) {
+const techniqueOptions = {param: {type: "string", multiple: true}, from: string, to: string};
+// --param name=value pairs. Numeric text becomes a number; the plan schema checks each rule.
+function techniqueSettings(values) {
+  const parameters = {};
+  for (const pair of values.param ?? []) {
+    const [, name, value] = /^([^=]+)=(.*)$/.exec(pair) ?? [];
+    if (!name) throw new Error("--param은 이름=값 형식으로 입력하세요. 예: --param opacity=0.3");
+    parameters[name] = value.trim() && Number.isFinite(Number(value)) ? Number(value) : value;
+  }
+  return {parameters, from: values.from, to: values.to};
+}
+async function compare(project, change) {
   const {createChoices} = await import("./choices.mjs");
-  const {id, a, b, page, seconds} = await createChoices(project);
-  console.log(`A/B 시안 · ${seconds}초\n  A ${a}\n  B ${b}\n  ${page}\n  npm run studio -- choose ${project.slug} A --id ${id}`);
+  const {id, a, b, page, seconds, startFrame} = await createChoices(project, {change});
+  const range = startFrame ? `${seconds}초 (${startFrame}프레임부터)` : `${seconds}초`;
+  console.log(`A/B 시안 · ${range}\n  A ${a}\n  B ${b}\n  ${page}\n  npm run studio -- choose ${project.slug} A --id ${id}`);
 }
 
 async function main([command, ...args]) {
   if (!command || command === "help" || command === "--help") return console.log(usage);
+  if (command === "receive-motion") {
+    const {positionals, values} = parseArgs({args, allowPositionals: true, options: {out: string}});
+    if (positionals.length !== 1 || !values.out?.trim()) throw new Error(usage);
+    const {receiveMotionResult} = await import("./motion-result.mjs");
+    return console.log(await receiveMotionResult(positionals[0], values.out));
+  }
+  if (command === "place-sequence") {
+    const {positionals, values} = parseArgs({args, allowPositionals: true, options: {
+      verification: string, "no-verification": {type: "boolean"}, overlay: {type: "boolean"},
+      id: string, from: string, to: string, opacity: string, json: {type: "boolean"},
+    }});
+    if (positionals.length !== 3) throw new Error(usage);
+    const [slug, scene, sequence] = positionals;
+    const {placeSequence} = await import("./place-sequence.mjs");
+    const result = placeSequence(findProject(slug), Number(scene), sequence, {
+      verification: values.verification, noVerification: values["no-verification"],
+      overlay: values.overlay, id: values.id, from: values.from, to: values.to, opacity: values.opacity,
+    });
+    if (values.json) return console.log(JSON.stringify(result, null, 2));
+    const roleLabel = result.role === "overlay" ? `오버레이 (${result.layerId})` : "배경 시퀀스";
+    const pinLabel = result.verification ? ` · 영수증 고정 (${result.verification.path})` : "";
+    return console.log(`${result.slug} · 장면 ${result.scene} · ${roleLabel} · ${result.sequence}${pinLabel}\n  되돌리기: npm run studio -- undo ${result.slug}`);
+  }
   if (command === "techniques") {
     const {values} = parseArgs({args, options: {engine: string}});
     const engine = values.engine === undefined ? undefined : engineName(values.engine);
@@ -52,7 +95,7 @@ async function main([command, ...args]) {
       const {loadHeroAsset} = await import("./hero-assets.mjs");
       const {heroRuntimeFiles} = await import("./hyperframes-hero-assets.mjs");
       heroRuntimeFiles();
-      for (const model of models) loadHeroAsset(model, assetsDir, project.slug);
+      for (const model of models.filter(model => model.asset)) loadHeroAsset(model, assetsDir, project.slug);
     }
     return console.log(values.json ? JSON.stringify(result, null, 2) : `${project.slug}: ${result.engine} (${result.backend}) · ${result.width}×${result.height} · ${result.profile.kind}`);
   }
@@ -67,13 +110,57 @@ async function main([command, ...args]) {
     return console.log(`${project.slug} · schemaVersion ${plan.schemaVersion}`);
   }
   if (command === "narrate") {
-    if (args.length !== 1) throw new Error(usage);
+    const {values, positionals} = parseArgs({args, allowPositionals: true, options: {
+      voice: string, json: {type: "boolean"},
+    }});
+    if (positionals.length !== 1) throw new Error(usage);
     const {narrateProject} = await import("./narrate.mjs");
-    const {path, cueCount} = narrateProject(findProject(args[0]));
-    return console.log(`내레이션과 자막 ${cueCount}개 생성 · ${path}`);
+    const result = narrateProject(findProject(positionals[0]), {voice: values.voice});
+    if (values.json) return console.log(JSON.stringify(result, null, 2));
+    return console.log(`내레이션과 자막 ${result.cueCount}개 생성 (${result.voice}) · ${result.path}`);
+  }
+  if (command === "repair") {
+    const {values, positionals} = parseArgs({args, allowPositionals: true, options: {
+      "dry-run": {type: "boolean"}, json: {type: "boolean"},
+    }});
+    if (positionals.length !== 1) throw new Error(usage);
+    const {repairProject} = await import("./repair.mjs");
+    const result = repairProject(findProject(positionals[0]), {dryRun: Boolean(values["dry-run"])});
+    if (values.json) return console.log(JSON.stringify(result, null, 2));
+    if (!result.applied.length) {
+      return console.log(`${result.slug} · 자동 수선할 항목이 없습니다 (남은 경고 ${result.afterIssueCount}개).`);
+    }
+    const mode = result.dryRun ? "자동 수선 미리보기" : "자동 수선 적용";
+    console.log(`${result.slug} · ${mode} ${result.applied.length}건 (경고 ${result.beforeIssueCount} -> ${result.afterIssueCount})`);
+    for (const action of result.applied) console.log(`  장면 ${action.scene} · ${action.code} · ${action.reason}`);
+    if (!result.dryRun) console.log(`  되돌리기: npm run studio -- undo ${result.slug}`);
+    return;
+  }
+  if (command === "sound" || command === "verify") {
+    const options = command === "verify" ? {engine: string, json: {type: "boolean"}} : {engine: string, music: string,
+      "music-source": string, "music-license": string, "use-case": string, swaps: string, "allow-download": {type: "boolean"}};
+    const {values, positionals} = parseArgs({args, allowPositionals: true, options});
+    if (positionals.length !== 1) throw new Error(usage);
+    const project = findProject(positionals[0]);
+    if (command === "sound") {
+      const {output, folder, record, loudness: {integrated, truePeak, mono}} = (await import("./sound.mjs")).soundProject(project, values);
+      return console.log(`${output}\n  ${folder}\n  ${record}\n  ${integrated} LUFS · true peak ${truePeak} dBFS · mono ${mono.integrated} LUFS, ${mono.truePeak} dBFS`);
+    }
+    const results = (await import("./render-record.mjs")).verifyProject(project, values.engine);
+    if (results.some(result => result.status !== "verified")) process.exitCode = 1;
+    if (values.json) return console.log(JSON.stringify(results, null, 2));
+    for (const {record, status, errors} of results) {
+      console.log(`${record}: ${status}`);
+      for (const {code, message, path, paths = path ? [path] : [], tools = []} of errors) {
+        const detail = [...paths, ...tools.map(({tool, recorded, actual}) => `${tool} ${JSON.stringify(recorded)} -> ${JSON.stringify(actual)}`)];
+        console.log(`  ${code}: ${message}${detail.length ? ` ${detail.join("; ")}` : ""}`);
+      }
+    }
+    return;
   }
   if (["compare", "choose", "edit", "undo", "review"].includes(command)) {
     const options = {
+      compare: {scene: string, technique: string, ...techniqueOptions},
       choose: {id: string, draft: {type: "boolean"}},
       edit: {seconds: string, "add-seconds": string, technique: string, "no-compare": {type: "boolean"}},
       review: {file: string},
@@ -83,7 +170,10 @@ async function main([command, ...args]) {
     if (positionals.length !== (["choose", "edit"].includes(command) ? 2 : 1)) throw new Error(usage);
     const project = findProject(slug);
     if (project.kind !== "prompt") throw new Error("프롬프트로 만든 프로젝트를 선택하세요.");
-    if (command === "compare") return compare(project);
+    if (command === "compare") {
+      if ((values.scene === undefined) !== (values.technique === undefined)) throw new Error("--scene과 --technique를 함께 지정하세요.");
+      return compare(project, values.scene === undefined ? undefined : {scene: Number(values.scene), technique: values.technique, ...techniqueSettings(values)});
+    }
     if (command === "choose") {
       const {choose} = await import("./choices.mjs");
       const selection = await choose(project, item.toLowerCase(), {id: values.id});
@@ -112,15 +202,16 @@ async function main([command, ...args]) {
     return (await import("./guide.mjs")).guide(args);
   }
   if (command === "apply") {
-    if (args.length !== 3) throw new Error(usage);
-    const [slug, scene, technique] = args;
-    setSceneTechnique(findProject(slug), Number(scene), technique);
-    return console.log(`${slug} · 장면 ${scene} · ${technique}\n  npm run studio -- preview ${slug}`);
+    const {values, positionals} = parseArgs({args, allowPositionals: true, options: techniqueOptions});
+    if (positionals.length !== 3) throw new Error(usage);
+    const [slug, scene, technique] = positionals;
+    setSceneTechnique(findProject(slug), Number(scene), technique, techniqueSettings(values));
+    return console.log(`${slug} · 장면 ${scene} · ${technique}\n  npm run studio -- preview ${slug}\n  되돌리기: npm run studio -- undo ${slug}`);
   }
   if (command === "make") {
     const {values, positionals} = parseArgs({args, allowPositionals: true, options: {
       slug: string, engine: string, file: string, seconds: string, format: string, fps: string, style: string, technique: string,
-      media: string, template: string, choices: {type: "boolean"}, draft: {type: "boolean"}, help: {type: "boolean"},
+      pacing: string, media: string, template: string, choices: {type: "boolean"}, draft: {type: "boolean"}, help: {type: "boolean"},
     }});
     if (values.help) return console.log(usage);
     if (values.file !== undefined && positionals.length) throw new Error("Supply a prompt or --file, one at a time.");
@@ -156,6 +247,16 @@ async function main([command, ...args]) {
     await runProject(project, "render", []);
     return;
   }
+  if (command === "deliver") {
+    const {values, positionals} = parseArgs({args, allowPositionals: true, options: {
+      target: string, engine: string, out: string, "no-verify": {type: "boolean"},
+    }});
+    if (positionals.length !== 1 || !values.target) throw new Error(usage);
+    const {deliver} = await import("./deliver.mjs");
+    const result = await deliver(findProject(positionals[0]), {...values, verify: !values["no-verify"]});
+    if (!result.verified) console.error("unverified: Editing verify-asset was skipped (--no-verify)");
+    return console.log(JSON.stringify(result, null, 2));
+  }
   if (command === "list") {
     for (const {kind, slug} of listProjects()) {
       console.log(`${kind.padEnd(12)} ${slug}`);
@@ -182,9 +283,10 @@ async function main([command, ...args]) {
 }
 main(process.argv.slice(2)).catch(error => {
   const missingPackage = error.code === "MODULE_NOT_FOUND" || (error.code === "ENOENT" && error.path?.includes("node_modules"));
-  if (process.argv[2] === "preflight" && process.argv.includes("--json", 3)) {
+  if (["preflight", "narrate", "repair", "place-sequence"].includes(process.argv[2]) && process.argv.includes("--json", 3)) {
+    const fallbackCode = process.argv[2] === "preflight" ? "PREFLIGHT_FAILED" : "COMMAND_FAILED";
     console.error(JSON.stringify({
-      code: error instanceof PlanError ? error.code : "PREFLIGHT_FAILED", message: error.message, ...error.details,
+      code: error instanceof PlanError ? error.code : fallbackCode, message: error.message, ...error.details,
     }));
   } else {
     console.error(missingPackage ? `Run npm ci to install HyperFrames and the local fonts.\n${error.message}` :

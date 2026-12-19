@@ -98,13 +98,13 @@ test("older prompt plans still render without rewriting their saved engine", {sk
   await writeFile(planFile, JSON.stringify(plan));
 
   await run("preview", "video-01");
-  assert.deepEqual(await readdir(join(cwd, "out/video-01")), ["ffmpeg-preview.mp4"]);
+  assert.deepEqual(await readdir(join(cwd, "out/video-01")), ["ffmpeg-preview.mp4", "ffmpeg-preview.record.json"]);
   plan.engine = "remotion";
   const previousPlan = JSON.stringify(plan);
   await writeFile(planFile, previousPlan);
   await assert.rejects(run("preview", "video-01", "--engine", "remotion"), /Choose ffmpeg or hyperframes/);
   await run("render", "video-01");
-  assert.deepEqual((await readdir(join(cwd, "out/video-01"))).sort(), ["ffmpeg-preview.mp4", "ffmpeg.mp4"]);
+  assert.deepEqual((await readdir(join(cwd, "out/video-01"))).sort(), ["ffmpeg-preview.mp4", "ffmpeg-preview.record.json", "ffmpeg.mp4", "ffmpeg.record.json"]);
   assert.equal(await readFile(planFile, "utf8"), previousPlan);
 
   async function decodedFrames() {

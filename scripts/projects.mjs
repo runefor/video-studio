@@ -4,7 +4,7 @@ import { validateCopy, validatePlan } from "../src/prompt/plan.mjs";
 import { migratePlan } from "../src/prompt/scene-schema.mjs";
 import { checkLocalAssets, checkProjectCopyLocation } from "./local-assets.mjs";
 import { stageMedia } from "./media-folder.mjs";
-import { editScene } from "./history.mjs";
+import { applyTechnique, updatePlan } from "./history.mjs";
 import { formatCopyTable, parseCopyTable } from "../src/shared/copy-table.mjs";
 
 const locations = {
@@ -113,6 +113,6 @@ export function loadProject(project, plan = readJSON(project.file)) {
   return {plan, copy, assetsDir, metadata};
 }
 
-export function setSceneTechnique(project, number, technique) {
-  editScene(project, number, {technique, compare: false});
+export function setSceneTechnique(project, number, technique, options = {}) {
+  return updatePlan(project, plan => applyTechnique(plan, number, {...options, technique}));
 }

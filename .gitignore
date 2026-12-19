@@ -33,6 +33,9 @@ references/
 *.webp
 *.psd
 *.exr
+*.glb
+*.gltf
+*.blend
 # ... except assets that skills ship with (CC0 SFX library, study images, icons)
 !.agents/**
 # HyperFrames per-project outputs/caches

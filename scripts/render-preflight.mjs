@@ -35,7 +35,7 @@ function browserVersion() {
   return probe(browser, ["--version"])?.match(/\d+(?:\.\d+)+/)?.[0];
 }
 
-function inspectTool(name) {
+export function inspectTool(name) {
   switch (name) {
     case "motion":
       return loadMotionCore().version;
@@ -105,8 +105,15 @@ function checkFfmpegBuild(plan, profile) {
   const filterNames = [];
   if (plan.scenes.some(scene => scene.title || scene.body || scene.captions?.length)) filterNames.push("drawtext");
   if (plan.scenes.some(scene => scene.technique && scene.technique !== "locked")) filterNames.push("perspective");
-  if (plan.scenes.some(scene => scene.layers?.some(layer => layer.effects.some(effect => effect.kind === "tint")))) {
-    filterNames.push("drawbox");
+  const effectFilters = {tint: ["drawbox"], "optical-scan": ["geq", "overlay"], "liquid-glass": ["geq", "displace", "overlay"]};
+  for (const scene of plan.scenes) {
+    for (const layer of scene.layers ?? []) {
+      if (layer.kind === "overlay") {
+        filterNames.push("overlay", ...((layer.opacity ?? 1) < 1 ? ["colorchannelmixer"] : []));
+        continue;
+      }
+      for (const effect of layer.effects ?? []) filterNames.push(...effectFilters[effect.kind] ?? []);
+    }
   }
   const encoders = profile.audio === "aac" ? ["libx264", "aac"] : ["libx264"];
   for (const [flag, names] of [["-filters", filterNames], ["-encoders", encoders]]) {

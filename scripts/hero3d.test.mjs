@@ -96,7 +96,7 @@ test("setup and frame deadlines cannot produce a ready capture", async () => {
   }
 });
 
-test("model staging accepts embedded GLB and rejects missing, corrupt and sidecar-dependent assets", async t => {
+test("model staging accepts embedded GLB and rejects missing, corrupt, sidecar-dependent and unsupported-attribute assets", async t => {
   const dir = await mkdtemp(join(tmpdir(), "studio-glb-"));
   t.after(() => rm(dir, {recursive: true, force: true}));
   const layer = {id: "hero-model", asset: "hero.glb"};
@@ -114,6 +114,25 @@ test("model staging accepts embedded GLB and rejects missing, corrupt and sideca
     return doc;
   }));
   assert.throws(() => loadHeroAsset(layer, dir, "demo"), {code: "INVALID_MODEL"});
+  // Blender exports keep UVs even for untextured materials; those stay inert and load.
+  await writeFile(path, heroGlb(doc => {
+    doc.meshes[0].primitives[0].attributes = {POSITION: 0, NORMAL: 1, TEXCOORD_0: 1};
+    return doc;
+  }));
+  assert.ok(loadHeroAsset(layer, dir, "demo"));
+  for (const attributes of [{POSITION: 0, NORMAL: 1, COLOR_0: 1},
+    {POSITION: 0, NORMAL: 1, TANGENT: 1}, {POSITION: 0}]) {
+    await writeFile(path, heroGlb(doc => {
+      doc.meshes[0].primitives[0].attributes = attributes;
+      return doc;
+    }));
+    assert.throws(() => loadHeroAsset(layer, dir, "demo"), {code: "UNSUPPORTED_MODEL", message: /only POSITION, NORMAL and unused TEXCOORD_n/});
+  }
+  await writeFile(path, heroGlb(doc => {
+    doc.meshes[0].primitives[0].mode = 1;
+    return doc;
+  }));
+  assert.throws(() => loadHeroAsset(layer, dir, "demo"), {code: "UNSUPPORTED_MODEL"});
   const valid = heroGlb();
   await writeFile(path, valid);
   assert.deepEqual(loadHeroAsset(layer, dir, "demo"), valid);

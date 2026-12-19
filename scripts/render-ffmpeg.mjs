@@ -1,16 +1,30 @@
 import { spawnSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { constants, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 
 import { cameraEase, cameraPose } from "../src/prompt/camera.mjs";
+import { effectSeed, random, scanSpacing } from "../src/effects/cinematic.mjs";
+import { effectParameters } from "../src/prompt/techniques.mjs";
 import { validateCopy, validatePlan } from "../src/prompt/plan.mjs";
 import { checkLocalAssets } from "./local-assets.mjs";
 import { preflightRender, verifyMp4Profile, verifyVideoExport } from "./render-preflight.mjs";
 import { captionLayout, sceneTextLayout, textStyles } from "./render-ffmpeg-text.mjs";
+import { loadSequenceAsset } from "./sequence-assets.mjs";
 
 export { sceneTextLayout };
 
 const even = (n) => Math.max(2, 2 * Math.round(n / 2));
+
+// Inputs that change pixels without changing the plan or media: the FFmpeg
+// build, this adapter's code and an explicit font. Previews bind to this key.
+export function rendererFingerprint() {
+  const hash = createHash("sha256").update(spawnSync("ffmpeg", ["-version"], { encoding: "utf8" }).stdout ?? "");
+  for (const source of ["./render-ffmpeg.mjs", "./render-ffmpeg-text.mjs", "../src/prompt/camera.mjs"]) {
+    hash.update(readFileSync(new URL(source, import.meta.url)));
+  }
+  return hash.update(process.env.VIDEO_STUDIO_FONT ?? "").digest("hex");
+}
 
 function ffmpeg(cwd, args) {
   const run = spawnSync("ffmpeg", ["-nostdin", "-hide_banner", "-loglevel", "error", "-y", ...args], {
@@ -108,9 +122,71 @@ function cameraWindow(technique, frames) {
   return `perspective=x0=${left}:y0=${top}:x1=${right}:y1=${top}:x2=${left}:y2=${bottom}:x3=${right}:y3=${bottom}:sense=source:eval=frame`;
 }
 
+// The expressions below mirror scanBand/scanLine and glassCenter/glassOffset/
+// glassHighlight in src/effects/cinematic.mjs; the parity test decodes both.
+export function scanFilter(p, time, enable, label, w, h) {
+  const vertical = p.direction === "down" || p.direction === "up";
+  const length = vertical ? h : w;
+  const index = vertical ? "Y" : "X";
+  const u = `((${index}+0.5)/${length})`;
+  const along = p.direction === "up" || p.direction === "left" ? `(1-${u})` : u;
+  const phase = `(${time}/${p.period})`;
+  const d = `(${along}-(${-2 * p.width}+${1 + 4 * p.width}*(${phase}-floor(${phase}))))`;
+  const band = `clip(${p.intensity}*(0.5*exp(-pow(${d}/${p.width},2))+0.5*exp(-pow(${d}/${0.12 * p.width},2))+lt(${d},0)*0.35*exp(${d}/${4 * p.width})),0,1)`;
+  const line = `eq(mod(${index},${scanSpacing(length)}),0)*${p.lines * 0.35}`;
+  // One straight-alpha layer equals a black scanline under the colored band.
+  const alpha = `(1-(1-${line})*(1-st(0,${band})))`;
+  const channel = value => `'st(1,${alpha});if(gt(ld(1),0),${value}*ld(0)/ld(1),0)'`;
+  const [red, green, blue] = [1, 3, 5].map(i => parseInt(p.color.slice(i, i + 2), 16));
+  return `split[${label}a][${label}b];[${label}b]scale=${vertical ? `2:${h}` : `${w}:2`},format=rgba,` +
+    `geq=r=${channel(red)}:g=${channel(green)}:b=${channel(blue)}:a='255*${alpha.replace("st(0,", "(")}',` +
+    `scale=${w}:${h}[${label}c];[${label}a][${label}c]overlay=format=gbrp:${enable}`;
+}
+
+// The lens maps and highlight are computed once in lens coordinates, then moved
+// each frame by overlay onto a neutral map, like the HyperFrames lens element.
+export function glassFilter(p, start, fps, enable, label, w, h, seed) {
+  const radius = Math.round(p.radius * Math.min(w, h));
+  const size = 2 * radius;
+  // Overlay counts n from 1 on current FFmpeg; the timestamp is exact here.
+  const phase = `(${2 * Math.PI}*(t-${start / fps})/${p.period})`;
+  const x = `floor(${w}*(0.5+${p.travel * 0.32}*sin(${phase}+${2 * Math.PI * random(seed, 30)}))-${radius}+0.5)`;
+  const y = `floor(${h}*(0.5+${p.travel * 0.22}*sin(2*${phase}+${2 * Math.PI * random(seed, 31)}))-${radius}+0.5)`;
+  const place = `x='${x}':y='${y}':eval=frame:format=gbrp`;
+  // ld(0), ld(1): pixel center relative to the lens center; ld(2): radius ratio.
+  const lens = `st(0,X+0.5-${radius});st(1,Y+0.5-${radius});st(2,hypot(ld(0),ld(1))/${radius});`;
+  const map = axis => `'${lens}clip(floor(128.5-ld(${axis})*clip((1-ld(2))/0.04,0,1)*${p.strength}*(0.12+0.6*pow(ld(2),4))),0,255)'`;
+  const lit = `clip((-ld(0)-ld(1))/(${Math.SQRT2 * radius}*max(ld(2),0.000001)),0,1)`;
+  const shine = `'${lens}floor(0.5+255*lt(ld(2),1)*clip(${p.highlight}*(exp(-pow((ld(2)-0.94)/0.045,2))*(0.35+0.65*${lit})+` +
+    `0.18*exp(-(pow(ld(0)/${radius}+0.35,2)+pow(ld(1)/${radius}+0.45,2))/0.04)),0,1))'`;
+  const once = `trim=end_frame=1,scale=${size}:${size}`;
+  const [main, ...rest] = ["a", "b", "c", "d", "e", "f"].map(name => `[${label}${name}]`);
+  const [mapX, mapY, shineSource, flatX, flatY] = rest;
+  return `format=gbrp,split=6${main}${rest.join("")};` +
+    `${mapX}${once},geq=r=${map(0)}:g=${map(0)}:b=${map(0)}:a=255[${label}mx];` +
+    `${mapY}${once},geq=r=${map(1)}:g=${map(1)}:b=${map(1)}:a=255[${label}my];` +
+    `${flatX}lutrgb=r=128:g=128:b=128[${label}nx];[${label}nx][${label}mx]overlay=${place}[${label}x];` +
+    `${flatY}lutrgb=r=128:g=128:b=128[${label}ny];[${label}ny][${label}my]overlay=${place}[${label}y];` +
+    `${shineSource}${once},format=rgba,geq=r=255:g=255:b=255:a=${shine}[${label}h];` +
+    `${main}[${label}x][${label}y]displace=edge=smear:${enable}[${label}z];[${label}z][${label}h]overlay=${place}:${enable}`;
+}
+
 function stillInput(file) {
   const image2 = /\.(?:jpe?g|jfif|png|webp|bmp|tiff?|ppm)$/i.test(file);
   return ["-protocol_whitelist", "file,pipe", ...(image2 ? ["-f", "image2", "-pattern_type", "none"] : []), "-i", file];
+}
+
+// Stage contiguous 0-based PNG names in the render scratch folder so FFmpeg image2
+// patterns never interpret literal `%` characters or non-zero start indices in user paths.
+function stageSequenceFrames(cwd, folder, files) {
+  const dir = join(cwd, folder);
+  mkdirSync(dir, {recursive: true});
+  files.forEach((source, i) => {
+    const dest = join(dir, `frame-${String(i).padStart(6, "0")}.png`);
+    // Hard links change source ctime and invalidate A/B comparisons.
+    copyFileSync(source, dest, constants.COPYFILE_FICLONE);
+  });
+  return `${folder}/frame-%06d.png`;
 }
 
 export function logoBox(w, h) {
@@ -118,14 +194,43 @@ export function logoBox(w, h) {
   return { x: Math.round(w * 0.085), y: Math.round(h * 0.12), width: even(edge * 0.18), height: even(edge * 0.08) };
 }
 
-function sceneVideo({ cwd, scene, plan, copy, assetsDir, w, h, index, fonts, showText, logo, frames }) {
+function effectFilter(effect, i, plan, sceneFrames, w, h) {
+  const start = effect.startFrame ?? 0;
+  const end = effect.endFrame ?? sceneFrames;
+  const enable = `enable='gte(n,${start})*lt(n,${end})'`;
+  const time = `((N-${start})/${plan.fps})`;
+  switch (effect.kind) {
+    case "tint": {
+      const {color, opacity} = effect.parameters;
+      return `drawbox=color=0x${color.slice(1)}@${opacity}:t=fill:${enable}`;
+    }
+    case "optical-scan":
+      return scanFilter(effectParameters(effect), time, enable, `fx${i}`, w, h);
+    case "liquid-glass":
+      return glassFilter(effectParameters(effect), start, plan.fps, enable, `fx${i}`, w, h, effectSeed(plan.seed, effect.id));
+    default:
+      throw new Error(`No FFmpeg adapter for effect ${effect.kind}`);
+  }
+}
+
+function sceneVideo({ cwd, scene, plan, copy, assetsDir, w, h, index, fonts, showText, logo, frames, skip, png }) {
   const { ink, accent, serif } = textStyles[plan.style];
-  const visual = scene.image || scene.video;
+  const visual = scene.image || scene.video || scene.sequence;
+  const cover = [`scale=${w}:${h}:force_original_aspect_ratio=increase`, `crop=${w}:${h}`];
   let input, filters;
-  if (visual) {
+  if (scene.sequence) {
+    const seq = loadSequenceAsset({
+      sequence: scene.sequence,
+      verification: scene.verification,
+      requiredFrames: scene.frames,
+      label: `${scene.id ?? `Scene ${index + 1}`} background`,
+    }, assetsDir, plan.slug);
+    const pattern = stageSequenceFrames(cwd, `seq-bg-${index}`, seq.frames);
+    input = ["-framerate", String(plan.fps), "-start_number", "0", "-protocol_whitelist", "file,pipe", "-i", pattern];
+    filters = [`fps=${plan.fps}`, ...cover];
+  } else if (visual) {
     const file = join(assetsDir, visual);
     input = scene.image ? stillInput(file) : ["-stream_loop", "-1", "-protocol_whitelist", "file,pipe", "-i", file];
-    const cover = [`scale=${w}:${h}:force_original_aspect_ratio=increase`, `crop=${w}:${h}`];
     // Loop a decoded still, including images in containers (HEIF/AVIF). Looping
     // the input demuxer instead can spin forever on an ordinary single JPEG.
     filters = scene.image
@@ -139,21 +244,54 @@ function sceneVideo({ cwd, scene, plan, copy, assetsDir, w, h, index, fonts, sho
       : [`scale=${even(w * 1.10)}:${even(h * 1.10)}:flags=bicubic`, `crop=${w}:${h}:x='(iw-ow)*${drift}':y='(ih-oh)*(1-${drift})'`];
   }
   if (scene.technique && scene.technique !== "locked") filters.push(cameraWindow(scene.technique, scene.frames));
-  for (const layer of scene.layers ?? []) {
-    for (const effect of layer.effects) {
-      switch (effect.kind) {
-        case "tint": {
-          const {color, opacity} = effect.parameters;
-          const start = effect.startFrame ?? 0;
-          const end = effect.endFrame ?? scene.frames;
-          filters.push(`drawbox=color=0x${color.slice(1)}@${opacity}:t=fill:enable='gte(n,${start})*lt(n,${end})'`);
-          break;
+
+  const hasOverlays = (scene.layers ?? []).some(layer => layer.kind === "overlay");
+  let nextInput = 1;
+  let effectIndex = 0;
+  let overlayIndex = 0;
+  const graphChains = [];
+  let currentPad = "0:v:0";
+
+  if (!hasOverlays) {
+    for (const effect of (scene.layers ?? []).flatMap(layer => layer.effects ?? [])) {
+      filters.push(effectFilter(effect, effectIndex++, plan, scene.frames, w, h));
+    }
+  } else {
+    filters.push(`settb=1/${plan.fps}`, "setpts=N");
+    for (const layer of scene.layers ?? []) {
+      if (layer.kind === "adjustment") {
+        for (const effect of layer.effects ?? []) {
+          filters.push(effectFilter(effect, effectIndex++, plan, scene.frames, w, h));
         }
-        default:
-          throw new Error(`No FFmpeg adapter for effect ${effect.kind}`);
+      } else if (layer.kind === "overlay") {
+        const start = layer.startFrame ?? 0;
+        const end = layer.endFrame ?? scene.frames;
+        const opacity = layer.opacity ?? 1;
+        const seq = loadSequenceAsset({
+          sequence: layer.sequence,
+          verification: layer.verification,
+          requiredFrames: end - start,
+          isOverlay: true,
+          opacity,
+          label: `Overlay ${layer.id}`,
+        }, assetsDir, plan.slug);
+        const pattern = stageSequenceFrames(cwd, `seq-ov-${index}-${overlayIndex}`, seq.frames);
+        const inputId = nextInput++;
+        input.push("-framerate", String(plan.fps), "-start_number", "0", "-protocol_whitelist", "file,pipe", "-i", pattern);
+        const basePad = `vbase${overlayIndex}`;
+        const ovPad = `vov${overlayIndex}`;
+        const outPad = `vcmp${overlayIndex}`;
+        graphChains.push(`[${currentPad}]${filters.join(",") || "null"}[${basePad}]`);
+        filters = [];
+        const alphaFilter = opacity < 1 ? `,colorchannelmixer=aa=${opacity}` : "";
+        graphChains.push(`[${inputId}:v:0]${cover.join(",")},format=rgba${alphaFilter},settb=1/${plan.fps},setpts=N+${start}[${ovPad}]`);
+        graphChains.push(`[${basePad}][${ovPad}]overlay=x=0:y=0:eof_action=pass:repeatlast=0:format=auto:enable='gte(n,${start})*lt(n,${end})'[${outPad}]`);
+        currentPad = outPad;
+        overlayIndex++;
       }
     }
   }
+
   const blocks = showText ? sceneTextLayout(scene, copy, plan.style, w, h) : [];
   if (blocks.length && visual) filters.push("drawbox=color=black@0.62:t=fill");
   filters.push("setsar=1");
@@ -180,30 +318,46 @@ function sceneVideo({ cwd, scene, plan, copy, assetsDir, w, h, index, fonts, sho
       filters.push(`drawtext=${fonts.sans}:textfile=${file}:expansion=none:fontcolor=0xfff4e4:fontsize=${size}:line_spacing=${Math.round(size * 0.24)}:${position}:${box}:enable='gte(n,${cue.startFrame})*lt(n,${cue.endFrame})'`);
     }
   }
-  const segment = `scene-${index}.mp4`;
-  let stream = ["-map", "0:v:0", "-vf", filters.join(",")];
-  if (logo) {
-    const box = logoBox(w, h);
-    input.push(...stillInput(join(assetsDir, logo)));
-    const graph = `[0:v:0]${filters.join(",")}[base];[1:v:0]scale=${box.width}:${box.height}:force_original_aspect_ratio=decrease[logo];[base][logo]overlay=x=${box.x}:y=${box.y}:repeatlast=1[out]`;
-    stream = ["-filter_complex_threads", "2", "-filter_complex", graph, "-map", "[out]"];
+  // Drop leading frames only after every scene-clock expression has been evaluated.
+  if (skip) filters.push(`trim=start_frame=${skip}`, "setpts=PTS-STARTPTS");
+  const segment = `scene-${index}.${png ? "mov" : "mp4"}`;
+  let stream;
+  if (!hasOverlays && !logo) {
+    stream = ["-map", "0:v:0", "-vf", filters.join(",")];
+  } else {
+    if (logo) {
+      const box = logoBox(w, h);
+      const logoInputId = nextInput++;
+      input.push(...stillInput(join(assetsDir, logo)));
+      graphChains.push(`[${currentPad}]${filters.join(",")}[base]`);
+      graphChains.push(`[${logoInputId}:v:0]scale=${box.width}:${box.height}:force_original_aspect_ratio=decrease[logo]`);
+      graphChains.push(`[base][logo]overlay=x=${box.x}:y=${box.y}:repeatlast=1[out]`);
+    } else {
+      graphChains.push(`[${currentPad}]${filters.join(",")}[out]`);
+    }
+    stream = ["-filter_complex_threads", "2", "-filter_complex", graphChains.join(";"), "-map", "[out]"];
   }
-  ffmpeg(cwd, ["-filter_threads", "2", ...input, ...stream, "-an",
-    "-frames:v", String(frames), "-c:v", "libx264", "-threads", "2", "-preset", "veryfast",
-    "-crf", "19", "-pix_fmt", "yuv420p", "-bf", "0", "-video_track_timescale", "90000", segment]);
+  // A PNG delivery stays lossless RGB with one timescale tick per frame.
+  const encode = png ? ["-c:v", "png", "-pix_fmt", "rgb24", "-video_track_timescale", String(plan.fps)]
+    : ["-c:v", "libx264", "-threads", "2", "-preset", "veryfast", "-crf", "19", "-pix_fmt", "yuv420p", "-bf", "0", "-video_track_timescale", "90000"];
+  ffmpeg(cwd, ["-filter_threads", "2", ...input, ...stream, "-an", "-frames:v", String(frames), ...encode, segment]);
   return segment;
 }
 
-export function renderFFmpeg({ plan, copy, assetsDir, output, scale = 1, showText = true, maxFrames, sceneOffset = 0 }) {
+// `profile` replaces the plan's MP4 output profile (e.g. editingProfile) and is always verified.
+export function renderFFmpeg({ plan, copy, assetsDir, output, scale = 1, showText = true, maxFrames, sceneOffset = 0, startFrame = 0, profile: requested }) {
   if (!Number.isFinite(scale) || scale <= 0 || scale > 1) throw new Error("scale must be in (0, 1].");
   const metadata = validatePlan(plan);
   const { width, height, durationInFrames } = metadata;
-  const {profile} = preflightRender(plan, "ffmpeg", {metadata});
+  const {profile: planned} = preflightRender(plan, "ffmpeg", {metadata});
+  const profile = requested ?? planned;
+  const png = profile.codec === "png";
   validateCopy(plan, copy);
   checkLocalAssets(plan, assetsDir);
   if (maxFrames !== undefined && (!Number.isSafeInteger(maxFrames) || maxFrames < 1)) throw new Error("maxFrames must be a positive integer.");
   if (!Number.isSafeInteger(sceneOffset) || sceneOffset < 0) throw new Error("sceneOffset must be a nonnegative integer.");
-  const renderedFrames = Math.min(durationInFrames, maxFrames ?? durationInFrames);
+  if (!Number.isSafeInteger(startFrame) || startFrame < 0 || startFrame >= durationInFrames) throw new Error("startFrame must be a frame of the plan.");
+  const renderedFrames = Math.min(durationInFrames - startFrame, maxFrames ?? durationInFrames);
   const w = even(width * scale), h = even(height * scale);
   const target = resolve(output);
   mkdirSync(dirname(target), { recursive: true });
@@ -212,12 +366,17 @@ export function renderFFmpeg({ plan, copy, assetsDir, output, scale = 1, showTex
     const needsFonts = showText && plan.scenes.some(scene => scene.title || scene.body || scene.captions?.length);
     const fonts = needsFonts ? { serif: stageFont(cwd, "serif"), sans: stageFont(cwd, "sans") } : null;
     const entries = [];
-    let remaining = renderedFrames;
+    let remaining = renderedFrames, skip = startFrame;
     for (const [i, scene] of plan.scenes.entries()) {
-      const frames = Math.min(remaining, scene.frames);
+      if (skip >= scene.frames) {
+        skip -= scene.frames;
+        continue;
+      }
+      const frames = Math.min(remaining, scene.frames - skip);
       const logo = i === plan.scenes.length - 1 ? plan.logo : undefined;
       const segment = sceneVideo({ cwd, scene, plan, copy, assetsDir: resolve(assetsDir), w, h,
-        index: sceneOffset + i, fonts, showText, logo, frames });
+        index: sceneOffset + i, fonts, showText, logo, frames, skip, png });
+      skip = 0;
       entries.push(`file ${segment}\nduration ${(frames / plan.fps).toFixed(9)}`);
       remaining -= frames;
       if (!remaining) break;
@@ -234,13 +393,15 @@ export function renderFFmpeg({ plan, copy, assetsDir, output, scale = 1, showTex
       tracks.push(`[${tracks.length + 1}:a:0]aresample=48000,aformat=channel_layouts=stereo,volume=${gain},apad[${role}]`);
     }
     if (tracks.length) {
+      // An interval preview hears the same mix the full export plays at that point.
+      const trim = startFrame ? `atrim=start=${(startFrame / plan.fps).toFixed(9)}:duration=${duration},asetpts=PTS-STARTPTS` : `atrim=duration=${duration}`;
       const mix = tracks.length === 2 ? "[music][voiceover]amix=inputs=2:normalize=0" : `[${plan.music ? "music" : "voiceover"}]anull`;
-      args.push("-filter_complex", [...tracks, `${mix},alimiter=limit=0.97:level=0:latency=1,atrim=duration=${duration}[audio]`].join(";"),
+      args.push("-filter_complex", [...tracks, `${mix},alimiter=limit=0.97:level=0:latency=1,${trim}[audio]`].join(";"),
         "-map", "0:v:0", "-map", "[audio]", "-c:a", "aac", "-b:a", "192k");
     }
-    ffmpeg(cwd, [...args, "-c:v", "copy", "-movflags", "+faststart", "result.mp4"]);
-    const result = join(cwd, "result.mp4");
-    if (plan.requirements?.output || plan.narrationSync) {
+    const result = join(cwd, `result.${png ? "mov" : "mp4"}`);
+    ffmpeg(cwd, [...args, "-c:v", "copy", ...(png ? ["-video_track_timescale", String(plan.fps)] : []), "-movflags", "+faststart", result]);
+    if (requested || plan.requirements?.output || plan.narrationSync) {
       verifyMp4Profile(result, profile, {audioSeconds: plan.narrationSync ? duration : undefined});
     }
     if (plan.narrationSync) verifyVideoExport(result, {width: w, height: h, fps: plan.fps, durationInFrames: renderedFrames});

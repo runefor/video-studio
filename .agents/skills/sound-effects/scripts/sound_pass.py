@@ -10,7 +10,11 @@ from scipy.signal import butter,sosfiltfilt,find_peaks
 import matplotlib; matplotlib.use('Agg'); import matplotlib.pyplot as plt
 SR=48000
 ap=argparse.ArgumentParser()
-for a in ['video','cues','music','manifest','out']: ap.add_argument('--'+a,required=True)
+for a in ['video','cues','manifest','out']: ap.add_argument('--'+a,required=True)
+# video-studio patch: music is optional, a voice track keeps priority, and runtime (Mixkit) downloads can be refused.
+ap.add_argument('--music',default=None)
+ap.add_argument('--voice',default=None,help='voiceover/narration on the video clock; music ducks 10 dB and SFX 6 dB under it')
+ap.add_argument('--bundled-only',action='store_true',help='refuse runtime downloads; use only sounds bundled with the skill')
 ap.add_argument('--music-db',type=float,default=-12.0)
 ap.add_argument('--music-source',default=None,help='where the music came from (track, artist, link), for CREDITS.txt')
 ap.add_argument('--music-license',default=None,help='the music licence the user confirmed, e.g. "Mixkit Stock Music Free License"')
@@ -24,35 +28,39 @@ dur=float(run(['ffprobe','-v','error','-show_entries','format=duration','-of','c
 fps=eval(run(['ffprobe','-v','error','-select_streams','v:0','-show_entries','stream=r_frame_rate','-of','csv=p=0',A.video]).stdout.strip())
 cues=json.load(open(A.cues)); man=json.load(open(A.manifest)); base=os.path.dirname(os.path.abspath(A.manifest))
 log=[]
+tmp=os.path.join(A.out,'.tmp'); os.makedirs(tmp,exist_ok=True)  # video-studio patch: not /tmp (missing on Windows, shared between runs)
+mstart=0.0; resid={}
 # 1. beat grid + sub-120Hz check
-y,_=librosa.load(A.music,sr=SR,mono=True)
-tempo,bf=librosa.beat.beat_track(y=y,sr=SR); beats=librosa.frames_to_time(bf,sr=SR)
-# video-studio patch: beatless cinematic beds (drones, risers) yield <2 beats -> median of empty diff = NaN crash.
-beatless=len(beats)<2
-period=float(np.median(np.diff(beats))) if not beatless else 60.0/max(float(np.atleast_1d(tempo)[0]),1.0)
-if beatless: log.append("Music has no detectable beat grid (<2 beats): beat alignment skipped, music starts at 0s.")
-low=sosfiltfilt(butter(4,120,'low',fs=SR,output='sos'),y)
-env=np.abs(low); hop=240; envd=env[:len(env)//hop*hop].reshape(-1,hop).max(1); te=np.arange(len(envd))*hop/SR
-pk,_=find_peaks(envd,height=envd.max()*0.5,distance=int(period*0.6*SR/hop)); kicks=te[pk]
-def offs(g): return np.array([kicks[np.argmin(np.abs(kicks-b))]-b for b in g if kicks.size])
-o=offs(beats); med=float(np.median(o)) if o.size else 0.0
-grid=beats.copy(); shifted=False
-if abs(med)>0.03:
-  grid=beats+med; shifted=True
-log.append(f"librosa tempo {float(np.atleast_1d(tempo)[0]):.1f} BPM, beat period {period:.3f}s. Kicks (<120 Hz) vs librosa grid: median offset {med*1000:+.0f} ms -> {'SHIFTED whole grid' if shifted else 'grid OK'}.")
-fig,ax=plt.subplots(2,1,figsize=(12,5),sharex=True); w=4*4*period; m=te<w
-for a_,g,lab in [(ax[0],beats,'librosa grid'),(ax[1],grid,'checked grid')]:
-  a_.plot(te[m],envd[m],lw=.8); [a_.axvline(b,color='r',lw=1) for b in g if b<w]; a_.set_title(f'{lab}: waveform <120 Hz vs beat lines (first 4 bars)')
-plt.tight_layout(); plt.savefig(f'{A.out}/beatgrid.png',dpi=90); plt.close()
-# 2. align music so hard cuts land on beats (can't change the animation -> move where the music starts)
-hard=[c['t'] for c in cues if c['type'] in('scene_cut','reveal')]
-best=None
-for s in ([0.0] if beatless else np.arange(0,min(period*8,len(y)/SR-dur),0.005)):
-  e=sum(min(abs((grid-s)-t)) for t in hard)
-  if best is None or e<best[0]: best=(e,s)
-mstart=float(best[1]); vgrid=grid-mstart
-resid={t:float(min(abs(vgrid-t))) for t in hard}
-log.append(f"Music starts {mstart:.3f}s into the track. Cut-to-beat error: "+', '.join(f'{t:.2f}s={r*1000:.0f}ms' for t,r in resid.items()))
+if A.music:
+  y,_=librosa.load(A.music,sr=SR,mono=True)
+  tempo,bf=librosa.beat.beat_track(y=y,sr=SR); beats=librosa.frames_to_time(bf,sr=SR)
+  # video-studio patch: beatless cinematic beds (drones, risers) yield <2 beats -> median of empty diff = NaN crash.
+  beatless=len(beats)<2
+  period=float(np.median(np.diff(beats))) if not beatless else 60.0/max(float(np.atleast_1d(tempo)[0]),1.0)
+  if beatless: log.append("Music has no detectable beat grid (<2 beats): beat alignment skipped, music starts at 0s.")
+  low=sosfiltfilt(butter(4,120,'low',fs=SR,output='sos'),y)
+  env=np.abs(low); hop=240; envd=env[:len(env)//hop*hop].reshape(-1,hop).max(1); te=np.arange(len(envd))*hop/SR
+  pk,_=find_peaks(envd,height=envd.max()*0.5,distance=int(period*0.6*SR/hop)); kicks=te[pk]
+  def offs(g): return np.array([kicks[np.argmin(np.abs(kicks-b))]-b for b in g if kicks.size])
+  o=offs(beats); med=float(np.median(o)) if o.size else 0.0
+  grid=beats.copy(); shifted=False
+  if abs(med)>0.03:
+    grid=beats+med; shifted=True
+  log.append(f"librosa tempo {float(np.atleast_1d(tempo)[0]):.1f} BPM, beat period {period:.3f}s. Kicks (<120 Hz) vs librosa grid: median offset {med*1000:+.0f} ms -> {'SHIFTED whole grid' if shifted else 'grid OK'}.")
+  fig,ax=plt.subplots(2,1,figsize=(12,5),sharex=True); w=4*4*period; m=te<w
+  for a_,g,lab in [(ax[0],beats,'librosa grid'),(ax[1],grid,'checked grid')]:
+    a_.plot(te[m],envd[m],lw=.8); [a_.axvline(b,color='r',lw=1) for b in g if b<w]; a_.set_title(f'{lab}: waveform <120 Hz vs beat lines (first 4 bars)')
+  plt.tight_layout(); plt.savefig(f'{A.out}/beatgrid.png',dpi=90); plt.close()
+  # 2. align music so hard cuts land on beats (can't change the animation -> move where the music starts)
+  hard=[c['t'] for c in cues if c['type'] in('scene_cut','reveal')] if grid.size else []
+  best=None; offsets=np.arange(0,min(period*8,len(y)/SR-dur),0.005)
+  for s in ([0.0] if beatless or not offsets.size else offsets):
+    e=sum(min(abs((grid-s)-t)) for t in hard)
+    if best is None or e<best[0]: best=(e,s)
+  mstart=float(best[1]); vgrid=grid-mstart
+  resid={t:float(min(abs(vgrid-t))) for t in hard}
+  log.append(f"Music starts {mstart:.3f}s into the track. Cut-to-beat error: "+', '.join(f'{t:.2f}s={r*1000:.0f}ms' for t,r in resid.items()))
+else: log.append("No music: beat grid and cut-to-beat alignment skipped.")
 # 3. choose one SFX per cue: default kit first, then swaps (--swaps), alternatives for the report
 cmap=man['category_map']; lib={}
 for e in man.get('bundled',[]): lib.setdefault(e['category'],[]).append({**e,'path':os.path.join(base,e['file'])})
@@ -62,6 +70,7 @@ cache=os.path.join(A.out,'sound-effects-cache'); os.makedirs(cache,exist_ok=True
 def fetch(e):
   if e.get('path') and os.path.exists(e['path']): return e['path']
   url=e.get('runtime_url'); f=os.path.join(cache,(e.get('category','x'))+'-'+os.path.basename(url))
+  if A.bundled_only: raise SystemExit(f"'{e.get('category')}' would download {url}; only bundled sounds are allowed. Pick a bundled sound via --swaps or allow downloads explicitly.")
   if not os.path.exists(f):
     r=run(['curl','-fsSL','-o',f,url])
     if r.returncode!=0:
@@ -84,6 +93,7 @@ def pick(cat,want=None,idx=None):
     for e in pool+[kit_entry(cat)]:
       if e and (e.get('file')==sw or e.get('runtime_url')==sw): return e
   if sw=='auto' or not kit_entry(cat):
+    if A.bundled_only: pool=[e for e in pool if e.get('path')] or pool
     c=[e for e in pool if not want or e.get('length') in (None,want)] or pool
     return random.choice(c)
   return kit_entry(cat)
@@ -106,9 +116,20 @@ for idx,c in enumerate(cues):
   i=max(0,int(start*SR)); a=a*10**(gain/20); n=min(len(a),len(mix)-i); mix[i:i+n]+=a[:n]
   placed.append({**c,'idx':idx,'category':cat,'sfx':e.get('file') or e.get('runtime_url'),'sfx_path':fetch(e),'source_url':e.get('source_url') or e.get('source_page'),'license':e.get('license'),'credit':e.get('credit') or e.get('attribution') or 'Mixkit','start':round(start,3),'gain_db':gain,'alternatives':[{'id':x.get('file') or x.get('runtime_url'),'play':(os.path.relpath(x['path'],A.out) if x.get('path') else x.get('runtime_url')),'source_url':x.get('source_url') or x.get('source_page'),'license':x.get('license'),'label':x.get('note') or x.get('title') or os.path.basename(x.get('file') or x.get('runtime_url'))} for x in alts(cat)][:12]})
 # music bed
-yt,_=librosa.load(A.music,sr=SR,mono=False); yt=np.atleast_2d(yt); yt=(np.vstack([yt,yt]) if yt.shape[0]==1 else yt).T
-seg=yt[int(mstart*SR):int(mstart*SR)+len(mix)]; seg=seg*10**(A.music_db/20)
-f=int(.6*SR); seg[-f:]*=np.linspace(1,0,f)[:,None]; mix[:len(seg)]+=seg
+bed=np.zeros_like(mix)
+if A.music:
+  yt=load(A.music); seg=yt[int(mstart*SR):int(mstart*SR)+len(mix)]; seg=seg*10**(A.music_db/20)
+  f=min(int(.6*SR),len(seg)); seg[len(seg)-f:]*=np.linspace(1,0,f)[:,None]; bed[:len(seg)]+=seg
+# voice > SFX > music: duck the bed 10 dB and the SFX 6 dB while the voice is active (10 ms RMS above -50 dBFS,
+# held 150 ms either side, 80 ms ramps). Studio passes the plan's voiceover, which starts at 0 s on the video clock.
+if A.voice:
+  v=load(A.voice)[:len(mix)]; v=np.vstack([v,np.zeros((len(mix)-len(v),2),dtype=v.dtype)]); h=SR//100; n=len(v)//h
+  act=(np.sqrt((v[:n*h].mean(1).reshape(n,h)**2).mean(1))>10**(-50/20)).astype(float)
+  act=np.convolve(np.minimum(1,np.convolve(act,np.ones(31),'same')),np.ones(8)/8,'same')
+  act=np.concatenate([np.repeat(act,h),np.zeros(len(mix)-n*h)])[:,None]
+  mix=mix*(1-act*(1-10**(-6/20)))+bed*(1-act*(1-10**(-10/20)))+v
+  log.append(f"Voice track active for {float(act.mean())*100:.0f}% of the timeline: music ducked 10 dB and SFX 6 dB under it.")
+else: mix=mix+bed
 mix=mix[:int(dur*SR)]; sf.write(f'{A.out}/mix_raw.wav',mix,SR)
 # 4. loudness: measure the exported MP4, adjust, repeat
 def export(gain_db,limit):
@@ -126,12 +147,12 @@ for it in range(10):
 Im,Pm=measure(f'{A.out}/after.mp4',mono=True)
 log.append(f"FINAL after.mp4: {I:.1f} LUFS integrated, true peak {P:.1f} dBFS. Mono downmix: {Im:.1f} LUFS, peak {Pm:.1f} dBFS.")
 # 5. proof: frames before/after each cue + waveform window
-run(['ffmpeg','-y','-v','error','-i',f'{A.out}/after.mp4','-ac','1','-ar',str(SR),'/tmp/after_audio.wav']); au,_=librosa.load('/tmp/after_audio.wav',sr=SR,mono=True)
+run(['ffmpeg','-y','-v','error','-i',f'{A.out}/after.mp4','-ac','1','-ar',str(SR),f'{tmp}/after_audio.wav']); au,_=librosa.load(f'{tmp}/after_audio.wav',sr=SR,mono=True)
 for k,c in enumerate(placed):
   for tag,dt in (('a',-0.1),('b',0.15)):
-    run(['ffmpeg','-y','-v','error','-ss',f"{max(0,c['t']+dt):.3f}",'-i',f'{A.out}/after.mp4','-frames:v','1','-vf','scale=320:-1',f'/tmp/cue{k}{tag}.png'])
+    run(['ffmpeg','-y','-v','error','-ss',f"{max(0,c['t']+dt):.3f}",'-i',f'{A.out}/after.mp4','-frames:v','1','-vf','scale=320:-1',f'{tmp}/cue{k}{tag}.png'])
   fig,ax=plt.subplots(1,3,figsize=(12,2.6),gridspec_kw={'width_ratios':[1,1,2]})
-  for j,tag in enumerate('ab'): ax[j].imshow(plt.imread(f'/tmp/cue{k}{tag}.png')); ax[j].axis('off'); ax[j].set_title(('before ' if tag=='a' else 'after ')+'cue')
+  for j,tag in enumerate('ab'): ax[j].imshow(plt.imread(f'{tmp}/cue{k}{tag}.png')); ax[j].axis('off'); ax[j].set_title(('before ' if tag=='a' else 'after ')+'cue')
   s0=max(0,c['t']-0.5); s1=min(dur,c['t']+0.8); seg=au[int(s0*SR):int(s1*SR)]
   ax[2].plot(np.linspace(s0,s1,len(seg)),seg,lw=.4); ax[2].axvline(c['t'],color='r'); ax[2].set_title(f"cue {k} @ {c['t']:.2f}s {c['type']} <- {os.path.basename(c['sfx'])}",fontsize=8)
   plt.tight_layout(); plt.savefig(f"{A.out}/checks/cue-{k:02d}.png",dpi=80); plt.close()
@@ -154,9 +175,9 @@ for c in placed:
   if c['sfx'] in seen: continue
   ok,name,who,lic,url,line=credit_line(c); seen[c['sfx']]=line
   if not ok: unknown.append(f'"{name}" by {who} ({url or "no source link"}): licence "{lic}" is not a known free licence')
-music_line=(f"{A.music_source or os.path.basename(A.music)}, {A.music_license}" if A.music_license else f"{A.music_source or os.path.basename(A.music)} - LICENCE NOT CONFIRMED, add the track, artist and licence before publishing")
+music_line="none" if not A.music else (f"{A.music_source or os.path.basename(A.music)}, {A.music_license}" if A.music_license else f"{A.music_source or os.path.basename(A.music)} - LICENCE NOT CONFIRMED, add the track, artist and licence before publishing")
 open(f'{A.out}/CREDITS.txt','w').write('Sound effects\n'+'\n'.join(seen.values())+'\n\nMusic\n'+music_line+'\n')
-lic_report=(["All sound effects have a known free licence (CC0 or Mixkit Free License). Sources can change their terms; check the source pages now and then."] if not unknown else ["UNKNOWN LICENCES, do not publish until checked:"]+['  '+u for u in unknown])+[("Music licence: "+A.music_license) if A.music_license else "Music licence: NOT CONFIRMED. Ask the user where the track is from and what licence it has."]
+lic_report=(["All sound effects have a known free licence (CC0 or Mixkit Free License). Sources can change their terms; check the source pages now and then."] if not unknown else ["UNKNOWN LICENCES, do not publish until checked:"]+['  '+u for u in unknown])+[("Music licence: "+A.music_license if A.music else "Music: none") if A.music_license or not A.music else "Music licence: NOT CONFIRMED. Ask the user where the track is from and what licence it has."]
 # use case against the known limits of the sources (Claude still checks each source's current page, SKILL.md step 0)
 uc=(A.use_case or '').lower(); conflicts=[]
 if A.use_case:
@@ -171,3 +192,11 @@ ts=[f"{c['t']:.2f}s ({c['type']}: {c['desc']}) - check {'beat sync' if c['t'] in
 rep=["# SOUND.md (generated by sound_pass.py)","Approach: Vox (@Voxyz_ai) sound pass. Claude can't hear, so everything below is measured.","",f"Music: {music_line}","","## Licences"]+['- '+l for l in lic_report]+["- CREDITS.txt: optional, ready to paste into a YouTube, Instagram or TikTok description. CC0 sounds need no credit; the list doubles as proof of source if a platform flags the audio.","","## Log"]+['- '+l for l in log]+["","## Cues"]+[f"- {c['t']:.2f}s {c['type']} -> {c['sfx']} (start {c['start']}s, {c['gain_db']} dB)" for c in placed]+["","## Check these 5 with headphones"]+['- '+t for t in ts]+["","Not claiming it sounds good: listen to these."]
 open(f'{A.out}/SOUND.md','w').write('\n'.join(rep)); print('\n'.join(rep))
 import report; report.write(A.out,placed,A.video,I,P)
+# video-studio patch: machine-readable result for callers that gate publication on it
+inkit=lambda c:os.path.abspath(c['sfx_path']).startswith(base+os.sep)
+json.dump({'lufs':I,'true_peak':P,'mono_lufs':Im,'mono_true_peak':Pm,'unknown_licences':unknown,'use_case_conflicts':conflicts,
+  'music_licence_confirmed':bool(A.music_license) or not A.music,
+  'sounds':sorted({os.path.relpath(c['sfx_path'],base).replace(os.sep,'/') for c in placed if inkit(c)}),
+  'downloads':sorted({c['sfx']:os.path.relpath(c['sfx_path'],A.out).replace(os.sep,'/') for c in placed if not inkit(c)}.items())},
+  open(f'{A.out}/sound.json','w'),indent=1)
+import shutil; shutil.rmtree(tmp,ignore_errors=True)

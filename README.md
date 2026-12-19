@@ -2,11 +2,11 @@
 
 Turn a short brief into a storyboard and export it as an MP4. Video Studio renders locally with FFmpeg by default and also supports editable HyperFrames timelines.
 
-[한국어 사용 가이드](docs/guide.ko.md) · [Platform and engine verification](docs/local-verification.md) · [Architecture and extensions](docs/architecture.md)
+[한국어 사용 가이드](docs/guide.ko.md) · [Platform and engine verification](docs/local-verification.md) · [Architecture and extensions](docs/architecture.md) · [Changelog and migration](CHANGELOG.md)
 
 ## Quickstart
 
-From an authorized checkout, install Node.js 22 or later and make `ffmpeg` and `ffprobe` available on PATH. Use a build with `drawtext`, `perspective`, `libx264` and AAC support. Install a Korean font or set `VIDEO_STUDIO_FONT` to the absolute path of a compatible local font file.
+From an authorized checkout, install Node.js 22 or later and make `ffmpeg` and `ffprobe` available on PATH. Use a build with `drawtext`, `perspective`, `libx264` and AAC support. On macOS that is Homebrew `ffmpeg-full`, not `ffmpeg`. Install a Korean font or set `VIDEO_STUDIO_FONT` to the absolute path of a compatible local font file.
 
 ```sh
 npm ci

@@ -1,9 +1,20 @@
 import {createHash} from "node:crypto";
 import {mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, writeFileSync} from "node:fs";
 import {join} from "node:path";
-import {renderFFmpeg} from "./render-ffmpeg.mjs";
+import {discoverTechniques} from "../src/prompt/techniques.mjs";
+import {exampleParameters} from "./history.mjs";
+import {renderFFmpeg, rendererFingerprint} from "./render-ffmpeg.mjs";
 
-const moves = ["locked", "push-in", "pull-back", "pan-right"];
+// One scene change per FFmpeg-executable registry entry. An effect starts a
+// little after the cut so its clip shows the frame before and after it.
+function examples() {
+  return discoverTechniques("ffmpeg").flatMap(entry => {
+    if (entry.kind === "camera") return [[entry.id, {technique: entry.id}]];
+    const parameters = exampleParameters(entry);
+    if (Object.entries(entry.parameters).some(([name, rule]) => rule.required && parameters[name] === undefined)) return [];
+    return [[entry.id, {layers: [{id: "example-layer", kind: "adjustment", effects: [{id: "example-effect", kind: entry.id, startFrame: 15, parameters}]}]}]];
+  });
+}
 
 // Original coastal illustration. The beacon, distant sun and foreground headland
 // give the viewer three distinct points to follow through each camera move.
@@ -53,16 +64,17 @@ function drawCoast() {
 }
 
 export function makeTechniqueClips(directory) {
-  // Publish each render atomically and reuse it until the artwork or renderer changes.
-  const hash = createHash("sha256");
-  for (const source of ["./technique-clips.mjs", "./render-ffmpeg.mjs", "../src/prompt/camera.mjs"]) {
-    hash.update(readFileSync(new URL(source, import.meta.url)));
-  }
+  // Publish each render atomically and reuse it until the artwork, examples,
+  // renderer code or FFmpeg build changes.
+  const changes = Object.fromEntries(examples());
+  const hash = createHash("sha256").update(readFileSync(new URL(import.meta.url)))
+    .update(rendererFingerprint()).update(JSON.stringify(changes));
   const relative = `clips/${hash.digest("hex").slice(0, 16)}`;
   const folder = join(directory, relative);
-  const paths = Object.fromEntries(moves.map(move => [move, `${relative}/${move}.mp4`]));
-  const missing = moves.filter(move => {
-    const file = statSync(join(directory, paths[move]), {throwIfNoEntry: false});
+  const ids = Object.keys(changes);
+  const paths = Object.fromEntries(ids.map(id => [id, `${relative}/${id}.mp4`]));
+  const missing = ids.filter(id => {
+    const file = statSync(join(directory, paths[id]), {throwIfNoEntry: false});
     return !file?.isFile() || file.size === 0;
   });
   if (!missing.length) return paths;
@@ -72,8 +84,8 @@ export function makeTechniqueClips(directory) {
   try {
     writeFileSync(join(work, "coast.ppm"), drawCoast());
     for (const technique of missing) {
-      const scene = {frames: 50, title: "caption", image: "coast.ppm", technique};
-      const plan = {slug: "technique-example", style: "cinema", fps: 25, format: "landscape", scenes: [scene]};
+      const scene = {id: "example", kind: "image", frames: 50, title: "caption", image: "coast.ppm", ...changes[technique]};
+      const plan = {schemaVersion: 1, seed: 0, slug: "technique-example", style: "cinema", fps: 25, format: "landscape", scenes: [scene]};
       renderFFmpeg({
         plan, copy: {caption: "등대"}, assetsDir: work, output: join(work, `${technique}.mp4`),
         showText: false, scale: 0.25,

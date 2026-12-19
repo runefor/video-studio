@@ -1,6 +1,7 @@
 import { closeSync, fstatSync, openSync, readSync } from "node:fs";
 import { PlanError } from "../src/prompt/scene-schema.mjs";
 import { resolveLocalAsset } from "./local-assets.mjs";
+import { verifyModelManifest } from "./asset-manifest.mjs";
 
 const maxBytes = 16 * 1024 * 1024;
 const maxElements = 1_000_000;
@@ -50,6 +51,7 @@ export function loadHeroAsset(layer, assetsDir, slug) {
   } finally {
     closeSync(fd);
   }
+  if (layer.manifest) verifyModelManifest(layer, data, assetsDir, slug);
   let model;
   try {
     model = glbDocument(data);
@@ -77,6 +79,15 @@ export function loadHeroAsset(layer, assetsDir, slug) {
       model.materials?.some(material => material.alphaMode && material.alphaMode !== "OPAQUE") ||
       hasExternalResource(model)) {
     throw new PlanError("UNSUPPORTED_MODEL", `Model ${layer.id} must use static opaque geometry, embedded buffers and untextured PBR materials`);
+  }
+  // Authored normals carry hard edges. UV sets are inert without textures (which are rejected), so
+  // exporters may keep them. Tangents, vertex colors and skinning would render differently and fail.
+  for (const primitive of model.meshes.flatMap(mesh => mesh.primitives)) {
+    const names = Object.keys(primitive.attributes);
+    const extra = names.filter(name => name !== "POSITION" && name !== "NORMAL" && !/^TEXCOORD_\d+$/.test(name));
+    if ((primitive.mode ?? 4) !== 4 || extra.length || !names.includes("POSITION") || !names.includes("NORMAL")) {
+      throw new PlanError("UNSUPPORTED_MODEL", `Model ${layer.id} primitives must be triangles with only POSITION, NORMAL and unused TEXCOORD_n attributes, found ${names.join(", ")}`);
+    }
   }
   return data;
 }

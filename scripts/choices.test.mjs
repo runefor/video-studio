@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { choose, createChoices } from "./choices.mjs";
+import { undoPlan } from "./history.mjs";
 
 const hasFFmpeg = ["ffmpeg", "ffprobe"].every(cmd => spawnSync(cmd, ["-version"], {stdio: "ignore"}).status === 0);
 function run(command, args) {
@@ -79,4 +80,59 @@ test("compares real clips at identical frame/audio boundaries and binds selectio
   assert.throws(() => createChoices(project), /FFmpeg failed/);
   assert.deepEqual(readdirSync(join("out", slug, "choices")), [result.id]);
   assert.equal(JSON.parse(readFileSync(manifestFile)).id, result.id);
+});
+
+test("a targeted A/B previews only the effect window and binds the choice to plan, seed and runtime", {skip: !hasFFmpeg}, async t => {
+  const before = process.cwd();
+  const work = mkdtempSync(join(tmpdir(), "studio-choices-"));
+  process.chdir(work);
+  const font = process.env.VIDEO_STUDIO_FONT;
+  const restoreFont = () => font === undefined ? delete process.env.VIDEO_STUDIO_FONT : process.env.VIDEO_STUDIO_FONT = font;
+  t.after(() => { process.chdir(before); rmSync(work, {recursive: true, force: true}); restoreFont(); });
+  const slug = "ab-01";
+  const source = join("public", slug);
+  mkdirSync(source, {recursive: true});
+  mkdirSync(join("private", slug), {recursive: true});
+  const file = join("private", slug, "video.json");
+  const project = {slug, kind: "prompt", file};
+  const plan = {schemaVersion: 1, seed: 0, slug, format: "square", style: "cinema", fps: 25, engine: "ffmpeg", music: "tone.wav", scenes: [
+    {id: "scene-1", kind: "card", title: "first", frames: 25}, {id: "scene-2", kind: "video", video: "plates.mp4", frames: 50},
+  ]};
+  writeFileSync(file, JSON.stringify(plan));
+  writeFileSync(join(source, "copy.md"), "| key | text |\n| --- | --- |\n| first | 조명 |\n");
+  run("ffmpeg", ["-v","error","-f","lavfi","-i","color=c=0x2040c0:s=160x160:r=25:d=1","-c:v","libx264","-threads","1",join(source, "plates.mp4")]);
+  run("ffmpeg", ["-v","error","-f","lavfi","-i","sine=duration=4:frequency=331",join(source, "tone.wav")]);
+  const change = {scene: 2, technique: "tint", parameters: {color: "#ff0000", opacity: 1}, from: "0.4", to: "1.2"};
+  const result = createChoices(project, {change});
+  assert.deepEqual([result.startFrame, result.seconds], [35, 0.8]);
+  assert.deepEqual(JSON.parse(readFileSync(file)), plan);
+  assert.match(readFileSync(result.page, "utf8"), /1\.40~2\.20초 구간/);
+  // Every previewed frame lies inside the effect window: B is red throughout, A never is.
+  const reds = clip => [...spawnSync("ffmpeg", ["-v","error","-i",clip,"-vf","scale=1:1","-pix_fmt","rgb24","-f","rawvideo","pipe:1"]).stdout]
+    .filter((_, i) => i % 3 === 0).map(value => value > 200);
+  for (const [clip, red] of [[result.a, false], [result.b, true]]) {
+    const info = JSON.parse(run("ffprobe", ["-v","error","-show_entries","stream=nb_frames","-of","json",clip]));
+    assert.equal(info.streams[0].nb_frames, "20");
+    assert.deepEqual(reds(clip), Array(20).fill(red));
+  }
+  const digest = (clip, stream) => run("ffmpeg", ["-v","error","-i",clip,"-map",stream,"-f","md5","-"]);
+  assert.equal(digest(result.a, "0:a"), digest(result.b, "0:a"));
+  assert.throws(() => createChoices(project, {change: {...change, technique: "j-cut"}}), /cannot be applied/);
+
+  writeFileSync(file, JSON.stringify({...plan, seed: 7}));
+  await assert.rejects(choose(project, "b", {id: result.id}), /바뀌었/);
+  writeFileSync(file, JSON.stringify(plan));
+  process.env.VIDEO_STUDIO_FONT = "runtime-changed.ttf";
+  await assert.rejects(choose(project, "b", {id: result.id}), /바뀌었/);
+  restoreFont();
+
+  await choose(project, "b", {id: result.id});
+  const chosen = JSON.parse(readFileSync(file));
+  assert.deepEqual(chosen.scenes[1].layers, [{id: "scene-2-fx", kind: "adjustment", effects: [
+    {id: "scene-2-fx-tint", kind: "tint", startFrame: 10, endFrame: 30, parameters: {color: "#ff0000", opacity: 1}},
+  ]}]);
+  delete chosen.scenes[1].layers;
+  assert.deepEqual(chosen, plan);
+  await assert.rejects(choose(project, "a", {id: result.id}), /undo/);
+  assert.deepEqual(undoPlan(project), plan);
 });

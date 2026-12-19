@@ -7,6 +7,6 @@ export function heroModels(plan) {
 }
 
 export function supportsHeroModel(layer) {
-  return /\.glb$/i.test(layer.asset) && !layer.features?.length &&
+  return (layer.preset !== undefined || /\.glb$/i.test(layer.asset)) && !layer.features?.length &&
     (layer.passes === undefined || (layer.passes.length === 1 && layer.passes[0] === "color"));
 }
