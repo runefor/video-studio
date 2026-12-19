@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isDeepStrictEqual } from "node:util";
 import { narrationFingerprint } from "../src/prompt/plan.mjs";
-import { planVersion } from "../src/prompt/scene-schema.mjs";
+import { PlanError, planVersion } from "../src/prompt/scene-schema.mjs";
 import { updatePlan } from "./history.mjs";
 import { loadProject, readJSON } from "./projects.mjs";
 
@@ -63,32 +63,142 @@ export function assembleNarration(plan, speech) {
 }
 
 function run(command, args) {
-  const result = spawnSync(command, args, {windowsHide: true, maxBuffer: 16 * 1024 * 1024});
+  const result = spawnSync(command, args, {windowsHide: true, maxBuffer: 16 * 1024 * 1024, env: process.env});
   if (result.error) throw result.error;
   if (result.status !== 0) throw new Error(`${command} failed: ${result.stderr.toString("utf8").trim() || result.status}`);
   return result.stdout;
 }
 
-function synthesize(keys, copy) {
+// Prevent Apple Speech Synthesis embedded commands (such as [[rate ...]] or [[cmnt ...]])
+// in user copy from altering speech synthesizer state.
+export function sanitizeMacSpeechText(text) {
+  return String(text).replaceAll("[[", "[\u200b[");
+}
+
+export function parseMacVoices(output) {
+  return String(output ?? "").split(/\r?\n/).flatMap(line => {
+    const match = /^\s*(.+?)\s+([a-z]{2,3}[_-][A-Za-z0-9]+)\s*(?:#.*)?$/.exec(line);
+    return match ? [{name: match[1].trim(), locale: match[2]}] : [];
+  });
+}
+
+export function discoverNarrationBackend({platform = process.platform, requested, listOutput} = {}) {
+  const target = requested?.trim() || undefined;
+  if (platform === "win32") {
+    return {provider: "windows-sapi", voice: target ?? "Microsoft Heami Desktop"};
+  }
+  if (platform === "darwin") {
+    let raw = listOutput;
+    if (raw === undefined) {
+      const probe = spawnSync("say", ["-v", "?"], {encoding: "utf8", timeout: 5000, env: process.env});
+      if (probe.error || probe.status !== 0) {
+        throw new PlanError("TOOL_UNAVAILABLE", "macOS speech utility `say` is unavailable.", {tool: "say"});
+      }
+      raw = probe.stdout;
+    }
+    const voices = parseMacVoices(raw);
+    const korean = voices.filter(({locale}) => /^ko[_-]/i.test(locale));
+    if (target) {
+      const exact = voices.find(({name}) => name.toLowerCase() === target.toLowerCase());
+      if (!exact) {
+        const hint = korean.length ? ` Installed Korean voices: ${korean.map(v => v.name).join(", ")}.` : "";
+        throw new PlanError("TOOL_UNAVAILABLE", `macOS voice ${JSON.stringify(target)} is not installed.${hint}`,
+          {tool: "say", voice: target, available: korean.map(v => v.name)});
+      }
+      return {provider: "macos-say", voice: exact.name};
+    }
+    const preferred = ["Yuna (Premium)", "Yuna (Enhanced)", "Yuna"]
+      .map(candidate => korean.find(({name}) => name.toLowerCase() === candidate.toLowerCase()))
+      .find(Boolean) ?? korean[0];
+    if (!preferred) {
+      throw new PlanError("TOOL_UNAVAILABLE",
+        "No Korean voice is installed on macOS. Install a Korean voice such as Yuna in System Settings > Accessibility > Spoken Content, or set VIDEO_STUDIO_VOICE.",
+        {tool: "say"});
+    }
+    return {provider: "macos-say", voice: preferred.name};
+  }
+  if (platform === "linux") {
+    let raw = listOutput;
+    if (raw === undefined) {
+      const probe = spawnSync("espeak-ng", ["--voices=ko"], {encoding: "utf8", timeout: 5000, env: process.env});
+      if (probe.error || probe.status !== 0) {
+        throw new PlanError("TOOL_UNAVAILABLE",
+          "Install `espeak-ng` with Korean voice support on Linux, or synthesize narration on macOS (`say`) or Windows (Microsoft Heami Desktop).",
+          {tool: "espeak-ng"});
+      }
+      raw = probe.stdout;
+    }
+    const hasKorean = /\bko\b/i.test(raw);
+    if (!hasKorean && !target) {
+      throw new PlanError("TOOL_UNAVAILABLE", "No Korean voice found in `espeak-ng --voices=ko`.", {tool: "espeak-ng"});
+    }
+    return {provider: "linux-espeak-ng", voice: target ?? "ko"};
+  }
+  throw new PlanError("TOOL_UNAVAILABLE", `Korean narration synthesis is not supported on platform ${platform}.`, {platform});
+}
+
+function decodePcm(file) {
+  return run("ffmpeg", [
+    "-nostdin", "-v", "error", "-i", file, "-vn", "-ac", "1", "-ar", String(rate), "-f", "s16le", "pipe:1",
+  ]);
+}
+
+export function windowsSpeechArgs(input, directory, voice) {
+  const script = fileURLToPath(new URL("./synthesize-korean.ps1", import.meta.url));
+  return ["-NoProfile", "-NonInteractive", "-File", script, "-InputFile", input, "-Directory", directory, "-VoiceName", voice];
+}
+
+function synthesize(keys, copy, options = {}) {
+  const requested = options.voice ?? process.env.VIDEO_STUDIO_VOICE;
+  const backend = discoverNarrationBackend({requested});
   const temp = mkdtempSync(join(tmpdir(), "studio-narration-"));
-  const input = join(temp, "input.json");
-  const files = keys.map((_, index) => join(temp, `cue-${index}.wav`));
+  const cleanup = [];
   try {
-    writeFileSync(input, JSON.stringify(keys.map(key => copy[key])), {mode: 0o600});
-    const script = fileURLToPath(new URL("./synthesize-korean.ps1", import.meta.url));
-    run("powershell.exe", ["-NoProfile", "-NonInteractive", "-File", script, "-InputFile", input, "-Directory", temp]);
-    return new Map(keys.map((key, index) => [key, run("ffmpeg", [
-      "-nostdin", "-v", "error", "-i", files[index], "-vn", "-ac", "1", "-ar", String(rate), "-f", "s16le", "pipe:1",
-    ])]));
+    let files;
+    if (backend.provider === "windows-sapi") {
+      const input = join(temp, "input.json");
+      cleanup.push(input);
+      files = keys.map((_, index) => join(temp, `cue-${index}.wav`));
+      cleanup.push(...files);
+      writeFileSync(input, JSON.stringify(keys.map(key => copy[key])), {mode: 0o600});
+      run("powershell.exe", windowsSpeechArgs(input, temp, backend.voice));
+    } else if (backend.provider === "macos-say") {
+      files = keys.map((key, index) => {
+        const textFile = join(temp, `cue-${index}.txt`);
+        const audioFile = join(temp, `cue-${index}.aiff`);
+        cleanup.push(textFile, audioFile);
+        writeFileSync(textFile, sanitizeMacSpeechText(copy[key]), {mode: 0o600});
+        run("say", ["-v", backend.voice, "-f", textFile, "-o", audioFile]);
+        return audioFile;
+      });
+    } else {
+      files = keys.map((key, index) => {
+        const textFile = join(temp, `cue-${index}.txt`);
+        const audioFile = join(temp, `cue-${index}.wav`);
+        cleanup.push(textFile, audioFile);
+        writeFileSync(textFile, copy[key], {mode: 0o600});
+        run("espeak-ng", ["-v", backend.voice, "-f", textFile, "-w", audioFile]);
+        return audioFile;
+      });
+    }
+    const speech = new Map(keys.map((key, index) => {
+      const pcm = decodePcm(files[index]);
+      if (backend.provider === "macos-say" && !pcm.length) {
+        throw new PlanError("TOOL_UNAVAILABLE",
+          "macOS `say` produced empty audio (SpeechSynthesis service is unavailable in this sandbox or headless session). Run `studio narrate` in a standard macOS terminal.",
+          {tool: "say", voice: backend.voice});
+      }
+      return [key, pcm];
+    }));
+    return {speech, ...backend};
   } finally {
-    for (const file of [input, ...files]) rmSync(file, {force: true});
+    for (const file of cleanup) rmSync(file, {force: true});
     rmdirSync(temp);
   }
 }
 
-export function narrateProject(project) {
+export function narrateProject(project, options = {}) {
   if (project.kind !== "prompt") throw new Error("Narration requires a prompt project.");
-  if (process.platform !== "win32") throw new Error("Korean narration synthesis requires Windows with Microsoft Heami Desktop.");
   const original = readJSON(project.file);
   if (original.schemaVersion !== planVersion) throw new Error("Run studio migrate before generating narration.");
   const source = structuredClone(original);
@@ -101,7 +211,8 @@ export function narrateProject(project) {
   const {copy, assetsDir} = loadProject(project, source);
   const keys = [...new Set(source.scenes.flatMap(scene => scene.narration ?? []))];
   if (!keys.length) throw new Error("Add copy.md keys to at least one scene.narration array.");
-  const {audio, captions} = assembleNarration(source, synthesize(keys, copy));
+  const {speech, provider, voice} = synthesize(keys, copy, options);
+  const {audio, captions} = assembleNarration(source, speech);
   const voiceover = `narration-${randomUUID()}.wav`;
   const path = join(assetsDir, voiceover);
   writeFileSync(path, audio, {mode: 0o600, flag: "wx"});
@@ -118,5 +229,5 @@ export function narrateProject(project) {
     rmSync(path, {force: true});
     throw error;
   }
-  return {path, cueCount: captions.flat().length};
+  return {path, cueCount: captions.flat().length, provider, voice};
 }

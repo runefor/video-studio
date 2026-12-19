@@ -107,7 +107,13 @@ function checkFfmpegBuild(plan, profile) {
   if (plan.scenes.some(scene => scene.technique && scene.technique !== "locked")) filterNames.push("perspective");
   const effectFilters = {tint: ["drawbox"], "optical-scan": ["geq", "overlay"], "liquid-glass": ["geq", "displace", "overlay"]};
   for (const scene of plan.scenes) {
-    for (const effect of (scene.layers ?? []).flatMap(layer => layer.effects ?? [])) filterNames.push(...effectFilters[effect.kind] ?? []);
+    for (const layer of scene.layers ?? []) {
+      if (layer.kind === "overlay") {
+        filterNames.push("overlay", ...((layer.opacity ?? 1) < 1 ? ["colorchannelmixer"] : []));
+        continue;
+      }
+      for (const effect of layer.effects ?? []) filterNames.push(...effectFilters[effect.kind] ?? []);
+    }
   }
   const encoders = profile.audio === "aac" ? ["libx264", "aac"] : ["libx264"];
   for (const [flag, names] of [["-filters", filterNames], ["-encoders", encoders]]) {

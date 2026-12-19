@@ -98,3 +98,14 @@ test("folder references and direction-only sentences stay out of the visible cap
   assert.deepEqual(visible(check("사진 세 장으로 릴스 만들어줘", {}, assets).brief), []);
   assert.deepEqual(visible(check("문구: 따뜻한 느낌으로.", {}, assets).brief), ["따뜻한 느낌으로."]);
 });
+
+test("reading pacing survives template allocation and respects video duration caps", () => {
+  const prompt = "10초 세로 릴스 문구: 봄\n제품 출시를 기다리는 분들과 함께한 지난 일 년의 깊은 이야기를 지금 공개합니다";
+  const options = {template: "product", fps: 30, pacing: "reading"};
+  for (const assets of [[], [photo("a"), photo("b")]]) {
+    const {brief} = check(prompt, options, assets);
+    assert.deepEqual(brief.scenes.map(s => s.frames), [40, 260]);
+  }
+  const {brief} = check(prompt, options, [photo("a"), clip("b", 2)]);
+  assert.deepEqual(brief.scenes.map(s => s.frames), [240, 60]);
+});

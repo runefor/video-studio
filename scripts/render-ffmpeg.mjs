@@ -1,6 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { constants, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 
 import { cameraEase, cameraPose } from "../src/prompt/camera.mjs";
@@ -10,6 +10,7 @@ import { validateCopy, validatePlan } from "../src/prompt/plan.mjs";
 import { checkLocalAssets } from "./local-assets.mjs";
 import { preflightRender, verifyMp4Profile, verifyVideoExport } from "./render-preflight.mjs";
 import { captionLayout, sceneTextLayout, textStyles } from "./render-ffmpeg-text.mjs";
+import { loadSequenceAsset } from "./sequence-assets.mjs";
 
 export { sceneTextLayout };
 
@@ -175,19 +176,61 @@ function stillInput(file) {
   return ["-protocol_whitelist", "file,pipe", ...(image2 ? ["-f", "image2", "-pattern_type", "none"] : []), "-i", file];
 }
 
+// Stage contiguous 0-based PNG names in the render scratch folder so FFmpeg image2
+// patterns never interpret literal `%` characters or non-zero start indices in user paths.
+function stageSequenceFrames(cwd, folder, files) {
+  const dir = join(cwd, folder);
+  mkdirSync(dir, {recursive: true});
+  files.forEach((source, i) => {
+    const dest = join(dir, `frame-${String(i).padStart(6, "0")}.png`);
+    // Hard links change source ctime and invalidate A/B comparisons.
+    copyFileSync(source, dest, constants.COPYFILE_FICLONE);
+  });
+  return `${folder}/frame-%06d.png`;
+}
+
 export function logoBox(w, h) {
   const edge = Math.min(w, h);
   return { x: Math.round(w * 0.085), y: Math.round(h * 0.12), width: even(edge * 0.18), height: even(edge * 0.08) };
 }
 
+function effectFilter(effect, i, plan, sceneFrames, w, h) {
+  const start = effect.startFrame ?? 0;
+  const end = effect.endFrame ?? sceneFrames;
+  const enable = `enable='gte(n,${start})*lt(n,${end})'`;
+  const time = `((N-${start})/${plan.fps})`;
+  switch (effect.kind) {
+    case "tint": {
+      const {color, opacity} = effect.parameters;
+      return `drawbox=color=0x${color.slice(1)}@${opacity}:t=fill:${enable}`;
+    }
+    case "optical-scan":
+      return scanFilter(effectParameters(effect), time, enable, `fx${i}`, w, h);
+    case "liquid-glass":
+      return glassFilter(effectParameters(effect), start, plan.fps, enable, `fx${i}`, w, h, effectSeed(plan.seed, effect.id));
+    default:
+      throw new Error(`No FFmpeg adapter for effect ${effect.kind}`);
+  }
+}
+
 function sceneVideo({ cwd, scene, plan, copy, assetsDir, w, h, index, fonts, showText, logo, frames, skip, png }) {
   const { ink, accent, serif } = textStyles[plan.style];
-  const visual = scene.image || scene.video;
+  const visual = scene.image || scene.video || scene.sequence;
+  const cover = [`scale=${w}:${h}:force_original_aspect_ratio=increase`, `crop=${w}:${h}`];
   let input, filters;
-  if (visual) {
+  if (scene.sequence) {
+    const seq = loadSequenceAsset({
+      sequence: scene.sequence,
+      verification: scene.verification,
+      requiredFrames: scene.frames,
+      label: `${scene.id ?? `Scene ${index + 1}`} background`,
+    }, assetsDir, plan.slug);
+    const pattern = stageSequenceFrames(cwd, `seq-bg-${index}`, seq.frames);
+    input = ["-framerate", String(plan.fps), "-start_number", "0", "-protocol_whitelist", "file,pipe", "-i", pattern];
+    filters = [`fps=${plan.fps}`, ...cover];
+  } else if (visual) {
     const file = join(assetsDir, visual);
     input = scene.image ? stillInput(file) : ["-stream_loop", "-1", "-protocol_whitelist", "file,pipe", "-i", file];
-    const cover = [`scale=${w}:${h}:force_original_aspect_ratio=increase`, `crop=${w}:${h}`];
     // Loop a decoded still, including images in containers (HEIF/AVIF). Looping
     // the input demuxer instead can spin forever on an ordinary single JPEG.
     filters = scene.image
@@ -201,27 +244,54 @@ function sceneVideo({ cwd, scene, plan, copy, assetsDir, w, h, index, fonts, sho
       : [`scale=${even(w * 1.10)}:${even(h * 1.10)}:flags=bicubic`, `crop=${w}:${h}:x='(iw-ow)*${drift}':y='(ih-oh)*(1-${drift})'`];
   }
   if (scene.technique && scene.technique !== "locked") filters.push(cameraWindow(scene.technique, scene.frames));
-  for (const [i, effect] of (scene.layers ?? []).flatMap(layer => layer.effects ?? []).entries()) {
-    const start = effect.startFrame ?? 0;
-    const end = effect.endFrame ?? scene.frames;
-    const enable = `enable='gte(n,${start})*lt(n,${end})'`;
-    const time = `((N-${start})/${plan.fps})`;
-    switch (effect.kind) {
-      case "tint": {
-        const {color, opacity} = effect.parameters;
-        filters.push(`drawbox=color=0x${color.slice(1)}@${opacity}:t=fill:${enable}`);
-        break;
+
+  const hasOverlays = (scene.layers ?? []).some(layer => layer.kind === "overlay");
+  let nextInput = 1;
+  let effectIndex = 0;
+  let overlayIndex = 0;
+  const graphChains = [];
+  let currentPad = "0:v:0";
+
+  if (!hasOverlays) {
+    for (const effect of (scene.layers ?? []).flatMap(layer => layer.effects ?? [])) {
+      filters.push(effectFilter(effect, effectIndex++, plan, scene.frames, w, h));
+    }
+  } else {
+    filters.push(`settb=1/${plan.fps}`, "setpts=N");
+    for (const layer of scene.layers ?? []) {
+      if (layer.kind === "adjustment") {
+        for (const effect of layer.effects ?? []) {
+          filters.push(effectFilter(effect, effectIndex++, plan, scene.frames, w, h));
+        }
+      } else if (layer.kind === "overlay") {
+        const start = layer.startFrame ?? 0;
+        const end = layer.endFrame ?? scene.frames;
+        const opacity = layer.opacity ?? 1;
+        const seq = loadSequenceAsset({
+          sequence: layer.sequence,
+          verification: layer.verification,
+          requiredFrames: end - start,
+          isOverlay: true,
+          opacity,
+          label: `Overlay ${layer.id}`,
+        }, assetsDir, plan.slug);
+        const pattern = stageSequenceFrames(cwd, `seq-ov-${index}-${overlayIndex}`, seq.frames);
+        const inputId = nextInput++;
+        input.push("-framerate", String(plan.fps), "-start_number", "0", "-protocol_whitelist", "file,pipe", "-i", pattern);
+        const basePad = `vbase${overlayIndex}`;
+        const ovPad = `vov${overlayIndex}`;
+        const outPad = `vcmp${overlayIndex}`;
+        graphChains.push(`[${currentPad}]${filters.join(",") || "null"}[${basePad}]`);
+        filters = [];
+        const alphaFilter = opacity < 1 ? `,colorchannelmixer=aa=${opacity}` : "";
+        graphChains.push(`[${inputId}:v:0]${cover.join(",")},format=rgba${alphaFilter},settb=1/${plan.fps},setpts=N+${start}[${ovPad}]`);
+        graphChains.push(`[${basePad}][${ovPad}]overlay=x=0:y=0:eof_action=pass:repeatlast=0:format=auto:enable='gte(n,${start})*lt(n,${end})'[${outPad}]`);
+        currentPad = outPad;
+        overlayIndex++;
       }
-      case "optical-scan":
-        filters.push(scanFilter(effectParameters(effect), time, enable, `fx${i}`, w, h));
-        break;
-      case "liquid-glass":
-        filters.push(glassFilter(effectParameters(effect), start, plan.fps, enable, `fx${i}`, w, h, effectSeed(plan.seed, effect.id)));
-        break;
-      default:
-        throw new Error(`No FFmpeg adapter for effect ${effect.kind}`);
     }
   }
+
   const blocks = showText ? sceneTextLayout(scene, copy, plan.style, w, h) : [];
   if (blocks.length && visual) filters.push("drawbox=color=black@0.62:t=fill");
   filters.push("setsar=1");
@@ -251,12 +321,21 @@ function sceneVideo({ cwd, scene, plan, copy, assetsDir, w, h, index, fonts, sho
   // Drop leading frames only after every scene-clock expression has been evaluated.
   if (skip) filters.push(`trim=start_frame=${skip}`, "setpts=PTS-STARTPTS");
   const segment = `scene-${index}.${png ? "mov" : "mp4"}`;
-  let stream = ["-map", "0:v:0", "-vf", filters.join(",")];
-  if (logo) {
-    const box = logoBox(w, h);
-    input.push(...stillInput(join(assetsDir, logo)));
-    const graph = `[0:v:0]${filters.join(",")}[base];[1:v:0]scale=${box.width}:${box.height}:force_original_aspect_ratio=decrease[logo];[base][logo]overlay=x=${box.x}:y=${box.y}:repeatlast=1[out]`;
-    stream = ["-filter_complex_threads", "2", "-filter_complex", graph, "-map", "[out]"];
+  let stream;
+  if (!hasOverlays && !logo) {
+    stream = ["-map", "0:v:0", "-vf", filters.join(",")];
+  } else {
+    if (logo) {
+      const box = logoBox(w, h);
+      const logoInputId = nextInput++;
+      input.push(...stillInput(join(assetsDir, logo)));
+      graphChains.push(`[${currentPad}]${filters.join(",")}[base]`);
+      graphChains.push(`[${logoInputId}:v:0]scale=${box.width}:${box.height}:force_original_aspect_ratio=decrease[logo]`);
+      graphChains.push(`[base][logo]overlay=x=${box.x}:y=${box.y}:repeatlast=1[out]`);
+    } else {
+      graphChains.push(`[${currentPad}]${filters.join(",")}[out]`);
+    }
+    stream = ["-filter_complex_threads", "2", "-filter_complex", graphChains.join(";"), "-map", "[out]"];
   }
   // A PNG delivery stays lossless RGB with one timescale tick per frame.
   const encode = png ? ["-c:v", "png", "-pix_fmt", "rgb24", "-video_track_timescale", String(plan.fps)]

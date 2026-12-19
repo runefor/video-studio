@@ -1,8 +1,11 @@
 import { spawnSync } from "node:child_process";
 import { resolve } from "node:path";
 import { validateCopy, validatePlan } from "../src/prompt/plan.mjs";
+import { PlanError } from "../src/prompt/scene-schema.mjs";
+import { readingSeconds } from "../src/shared/reading-time.mjs";
 import { loadProject } from "./projects.mjs";
 import { logoBox, sceneTextLayout } from "./render-ffmpeg.mjs";
+import { collectSequenceAssets } from "./sequence-assets.mjs";
 import { reviewVoiceMix } from "./voice-review.mjs";
 
 function probeVideo(file) {
@@ -17,17 +20,9 @@ function probeVideo(file) {
     audio: data.streams.some(stream => stream.codec_type === "audio")};
 }
 
-// A mixed-language reading estimate. Korean syllables and other CJK characters take
-// one unit each; Latin words are read as words rather than individual letters.
-function readingSeconds(text) {
-  const cjk = /[\p{Script=Hangul}\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/gu;
-  const syllables = text.match(cjk)?.length ?? 0;
-  const words = text.replace(cjk, " ").match(/[\p{Letter}\p{Number}]+/gu)?.length ?? 0;
-  return 0.3 + syllables / 7 + words / 3;
-}
-
 function layoutIssues(blocks, w, h, scene, duration, logo) {
   const issues = [];
+  let requiredSeconds = 0;
   const warn = (code, message) => issues.push({severity: "warning", code, ...scene, message});
   const portrait = h > w;
   const right = w * (portrait ? 0.84 : 0.96);
@@ -54,10 +49,29 @@ function layoutIssues(blocks, w, h, scene, duration, logo) {
   if (blocks.length) {
     const seconds = readingSeconds(blocks.flatMap(block => block.lines).join(" "));
     if (seconds > duration + 0.25) {
+      requiredSeconds = seconds;
       warn("reading-speed", `장면은 ${duration.toFixed(1)}초이고 예상 읽기 시간은 ${seconds.toFixed(1)}초입니다. 화면을 더 오래 유지하거나 문구를 줄여 주세요.`);
     }
   }
-  return issues;
+  return {issues, requiredSeconds};
+}
+
+function extensionBlocker(plan, scene, frames, assetsDir) {
+  if (plan.narrationSync) return "내레이션 동기화(narrationSync)가 활성화되어 있어 길이 연장 후 studio narrate 재실행이 필요합니다.";
+  // Fixed overlay windows do not grow with the scene.
+  const layers = scene.layers?.filter(layer => layer.kind === "overlay" && layer.endFrame === undefined);
+  if (!scene.sequence && !layers?.length) return;
+  try {
+    collectSequenceAssets({slug: plan.slug, scenes: [{...scene, frames, layers}]}, assetsDir);
+  } catch (error) {
+    if (!(error instanceof PlanError)) throw error;
+    return `장면을 ${frames}프레임으로 늘리려면 PNG 시퀀스를 확인하세요. ${error.message}`;
+  }
+}
+
+function hasActiveMotion(scene) {
+  return Boolean((scene.technique && scene.technique !== "locked") || scene.video || scene.sequence ||
+    scene.layers?.some(layer => layer.kind === "model" || layer.kind === "overlay" || layer.effects?.length));
 }
 
 export function reviewMobile(project, output) {
@@ -66,6 +80,7 @@ export function reviewMobile(project, output) {
   validateCopy(plan, copy);
   const duration = durationInFrames / plan.fps;
   const issues = [];
+  const actions = [];
   let media;
   if (output) {
     try {
@@ -84,18 +99,64 @@ export function reviewMobile(project, output) {
     }
   }
   let start = 0;
+  let staticStreak = 0;
   const scenes = plan.scenes.map((scene, i) => {
     const time = start / plan.fps;
     start += scene.frames;
     const blocks = sceneTextLayout(scene, copy, plan.style, width, height);
     const logo = plan.logo && i === plan.scenes.length - 1 ? logoBox(width, height) : undefined;
-    issues.push(...layoutIssues(blocks, width, height, {scene: i + 1, time}, scene.frames / plan.fps, logo));
+    const layout = layoutIssues(blocks, width, height, {scene: i + 1, time}, scene.frames / plan.fps, logo);
+    issues.push(...layout.issues);
+    if (layout.requiredSeconds > 0) {
+      const toFrames = Math.max(scene.frames + 1, Math.ceil((layout.requiredSeconds + 0.3) * plan.fps));
+      const blocker = extensionBlocker(plan, scene, toFrames, assetsDir);
+      actions.push({
+        code: "extend-scene",
+        safeToAutoRun: !blocker,
+        scene: i + 1,
+        fromFrames: scene.frames,
+        toFrames,
+        reason: blocker ?? `예상 읽기 시간(${layout.requiredSeconds.toFixed(1)}초)을 확보하도록 장면 길이를 연장합니다.`,
+      });
+    }
+    for (const issue of layout.issues) {
+      if (["text-clipping", "long-caption", "logo-overlap", "small-text"].includes(issue.code)) {
+        actions.push({
+          code: "edit-copy",
+          safeToAutoRun: false,
+          scene: i + 1,
+          issue: issue.code,
+          reason: "화면 문구(copy.md)는 자동 수정하지 않습니다. 문구를 줄이거나 두 장면으로 분리하세요.",
+        });
+      }
+    }
+    if (hasActiveMotion(scene)) {
+      staticStreak = 0;
+    } else {
+      staticStreak += 1;
+      if (staticStreak >= 3) {
+        issues.push({
+          severity: "warning",
+          code: "static-sequence",
+          scene: i + 1,
+          time,
+          message: "정적인 카드·이미지 장면이 3개 이상 연속됩니다. cinematic-drift 등 카메라 움직임을 추가해 슬라이드쇼 느낌을 줄여 보세요.",
+        });
+        actions.push({
+          code: "apply-camera",
+          safeToAutoRun: true,
+          scene: i + 1,
+          technique: "cinematic-drift",
+          reason: "연속된 정적 장면에 완만한 카메라 움직임(cinematic-drift)을 적용합니다.",
+        });
+      }
+    }
     return {scene: i + 1, time, endTime: start / plan.fps};
   });
   for (const issue of reviewVoiceMix(plan, assetsDir)) {
     const where = scenes.find(scene => issue.time >= scene.time && issue.time < scene.endTime);
     issues.push(where ? {...issue, scene: where.scene} : issue);
   }
-  return {width, height, duration, ...(media && {output: media}), issues,
+  return {width, height, duration, ...(media && {output: media}), issues, actions,
     method: "FFmpeg의 줄바꿈과 배치 좌표를 사용합니다. 글자 너비, 폭 390px의 휴대폰 안전 여백, 한국어 초당 7자·영문 초당 3단어의 읽기 시간은 추정치입니다. 음악 간섭은 원본 트랙을 디코딩해 음성 대역의 구간별 음량차로 추정합니다."};
 }

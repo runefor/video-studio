@@ -1,3 +1,5 @@
+import { readingSeconds } from "../src/shared/reading-time.mjs";
+
 // Only the instruction portion is interpreted. After "문구:" or "copy:" the text is literal.
 const formats = {
   landscape: /16\s*:\s*9|가로(?:형)?|\b(?:landscape|widescreen|horizontal)\b/i,
@@ -58,7 +60,7 @@ function cleanRequest(sentence) {
     .replace(/(?:짧은\s*)?(?:동영상|영상|비디오|티저|트레일러|숏폼)(?:을|를|으로|로)?\s*[,.:：!-]?\s*$/i, '')
     .replace(/(?:[을를]\s*)?(?:담은|알리는|소개하는|소개해|홍보하는|주제로|보여주는)\s*$/i, '')
     .replace(/(?:이야|야)\s*[.!?。]?\s*$/, match => /주제는/.test(sentence) ? '' : match);
-  return text.replace(/(?:[,，:：]\s*)+(?=[.!?。]?\s*$)/g, '').replace(/^[\s,:：]+|[\s,:：]+$/g, '');
+  return text.replace(/(?:[,，:：]\s*)+(?=[.!?。]\s*$)/g, '').replace(/^[\s,:：]+|[\s,:：]+$/g, '');
 }
 
 function sceneTitles(text, literal) {
@@ -81,8 +83,28 @@ function sceneTitles(text, literal) {
   return titles;
 }
 
+export const readingWeight = title => title ? Math.max(0.8, readingSeconds(title) + 0.35) : 1;
+
+// Allocate integer frames proportionally to positive weights while guaranteeing >= 1 frame per scene
+// and exact preservation of totalFrames.
+export function allocateWeightedFrames(totalFrames, weights) {
+  const count = weights.length;
+  const remaining = totalFrames - count;
+  const totalWeight = weights.reduce((sum, weight) => sum + weight, 0);
+  const marks = [0];
+  let cumulative = 0;
+  for (let i = 0; i < count - 1; i++) {
+    cumulative += weights[i];
+    marks.push(Math.round(remaining * cumulative / totalWeight));
+  }
+  marks.push(remaining);
+  return weights.map((_, i) => 1 + (marks[i + 1] - marks[i]));
+}
+
 export function planBrief(prompt, options = {}, defaults = {}) {
   if (typeof prompt !== 'string' || (!prompt.trim() && !defaults.mediaOnly)) throw new Error('Enter a topic or on-screen copy.');
+  const pacing = options.pacing ?? defaults.pacing ?? 'even';
+  if (!['even', 'reading'].includes(pacing)) throw new Error('pacing must be even or reading');
   const {instructions, copy} = readBrief(prompt.trim());
   const titles = sceneTitles(copy ?? removeDirections(instructions), copy !== undefined);
   if (!titles.length && defaults.mediaOnly) titles.push(undefined);
@@ -92,12 +114,19 @@ export function planBrief(prompt, options = {}, defaults = {}) {
   const fps = Number(options.fps ?? frameRate.exec(instructions)?.[1] ?? 30);
   if (![25, 30].includes(fps)) throw new Error('fps must be 25 or 30');
   const match = duration.exec(instructions);
-  const defaultSeconds = titles.length === 1 ? (defaults.seconds ?? 4) : Math.min(300, Math.max(defaults.seconds ?? 0, titles.length * 4));
+  const readingWeights = titles.map(readingWeight);
+  const evenDefault = titles.length === 1 ? (defaults.seconds ?? 4) : Math.min(300, Math.max(defaults.seconds ?? 0, titles.length * 4));
+  const defaultSeconds = pacing === 'reading'
+    ? Math.min(300, Math.max(evenDefault, Math.ceil(readingWeights.reduce((sum, weight) => sum + weight, 0))))
+    : evenDefault;
   const inferred = match ? Number(match[1]) * (/^(분|min)/i.test(match[2]) ? 60 : 1) : defaultSeconds;
   const seconds = Number(options.seconds ?? inferred);
   if (!Number.isFinite(seconds) || seconds < 1 || seconds > 300) throw new Error('seconds must be between 1 and 300');
   const frames = Math.round(seconds * fps);
   if (titles.length > frames) throw new Error('Too many scenes for this duration.');
   const boundary = index => Math.round(frames * index / titles.length);
-  return {format, style, fps, scenes: titles.map((title, i) => ({...(title && {title}), frames: boundary(i + 1) - boundary(i)}))};
+  const counts = pacing === 'reading'
+    ? allocateWeightedFrames(frames, readingWeights)
+    : titles.map((_, i) => boundary(i + 1) - boundary(i));
+  return {format, style, fps, scenes: titles.map((title, i) => ({...(title && {title}), frames: counts[i]}))};
 }

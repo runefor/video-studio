@@ -6,6 +6,7 @@ import { isDeepStrictEqual } from "node:util";
 import { findTechnique } from "../src/prompt/techniques.mjs";
 import { renderFFmpeg, rendererFingerprint } from "./render-ffmpeg.mjs";
 import { applyTechnique, effectId, updatePlan } from "./history.mjs";
+import { collectSequenceAssets } from "./sequence-assets.mjs";
 
 const options = {
   a: {name: "가까이 보고 멈추기", summary: "첫 장면은 중앙으로 다가가고 다음 장면은 구도를 고정합니다.", moves: ["push-in", "locked"]},
@@ -25,7 +26,9 @@ function variant(plan, letter, change) {
 // The renderer fingerprint covers FFmpeg upgrades, adapter code and font changes.
 function sourceKey({plan, copy, assetsDir}) {
   const hash = createHash("sha256").update(rendererFingerprint()).update(JSON.stringify(copy)).update(readFileSync(join(assetsDir, "copy.md")));
-  const files = new Set([plan.logo, plan.music, plan.voiceover, ...plan.scenes.map(scene => scene.image ?? scene.video)]);
+  const files = new Set([plan.logo, plan.music, plan.voiceover,
+    ...plan.scenes.map(scene => scene.image ?? scene.video),
+    ...collectSequenceAssets(plan, assetsDir)]);
   for (const name of [...files].filter(Boolean).sort()) {
     const stat = statSync(join(assetsDir, name), {bigint: true});
     hash.update(JSON.stringify([name, ...[stat.dev, stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs].map(String)]));

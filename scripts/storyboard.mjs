@@ -1,4 +1,4 @@
-import {planBrief} from "./brief.mjs";
+import {allocateWeightedFrames, planBrief, readingWeight} from "./brief.mjs";
 
 // Each shot has an editorial role, camera move, share of the runtime and preferred source.
 export const templates = {
@@ -133,6 +133,11 @@ export function buildStoryboard(prompt, options = {}, assets = []) {
     }
   }
   if (logo) notes.push("마지막 장면에 로고를 배치합니다.");
+  if (options.pacing === "reading") {
+    const counts = allocateWeightedFrames(total, shots.map(({scene}) => readingWeight(scene.title)));
+    // Keep the template's clip limits and redistribute any excess frames.
+    shots.forEach((shot, i) => { shot.weight = counts[i]; });
+  }
   const brief = {...basic, template, scenes: timeShots(shots, total), ...(logo && {logo: logo.file})};
   return {brief, notes};
 }

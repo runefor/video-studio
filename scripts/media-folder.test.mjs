@@ -42,7 +42,7 @@ test("scan and stage mixed local media without changing originals", {skip: !avai
   for (const name of ["duplicate.png", "bad.jpg", "notes.txt", "loop"]) assert.ok(notes.some(note => note.includes(name)));
   const before = assets.map(a => readFileSync(a.source));
   stageMedia(assets, dest);
-  assert.deepEqual(readdirSync(join(dest, "media")), ["asset-001.png", "asset-002.png", "asset-003.png", "asset-004.png", "asset-005.mov"]);
+  assert.deepEqual(readdirSync(join(dest, "media")).sort(), ["asset-001.png", "asset-002.png", "asset-003.png", "asset-004.png", "asset-005.mov"]);
   assets.forEach((a, i) => {
     assert.deepEqual(readFileSync(a.source), before[i]);
     assert.deepEqual(readFileSync(join(dest, a.file)), before[i]);

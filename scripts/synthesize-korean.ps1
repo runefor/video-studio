@@ -1,12 +1,21 @@
 param(
   [Parameter(Mandatory)] [string] $InputFile,
-  [Parameter(Mandatory)] [string] $Directory
+  [Parameter(Mandatory)] [string] $Directory,
+  [string] $VoiceName = "Microsoft Heami Desktop"
 )
 
 $ErrorActionPreference = 'Stop'
 $voice = New-Object -ComObject SAPI.SpVoice
-$token = New-Object -ComObject SAPI.SpObjectToken
-$token.SetId('HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Speech\Voices\Tokens\TTS_MS_KO-KR_HEAMI_11.0')
+$tokens = $voice.GetVoices()
+$token = $null
+for ($i = 0; $i -lt $tokens.Count; $i++) {
+  $candidate = $tokens.Item($i)
+  if ($candidate.GetDescription() -eq $VoiceName -or $candidate.GetAttribute("Name") -eq $VoiceName) {
+    $token = $candidate
+    break
+  }
+}
+if ($null -eq $token) { throw "SAPI voice not installed: $VoiceName" }
 $voice.Voice = $token
 $voice.Rate = -1
 $lines = Get-Content -LiteralPath $InputFile -Raw -Encoding UTF8 | ConvertFrom-Json
