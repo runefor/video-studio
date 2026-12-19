@@ -20,7 +20,10 @@ const even = (n) => Math.max(2, 2 * Math.round(n / 2));
 // build, this adapter's code and an explicit font. Previews bind to this key.
 export function rendererFingerprint() {
   const hash = createHash("sha256").update(spawnSync("ffmpeg", ["-version"], { encoding: "utf8" }).stdout ?? "");
-  for (const source of ["./render-ffmpeg.mjs", "./render-ffmpeg-text.mjs", "../src/prompt/camera.mjs"]) {
+  for (const source of [
+    "./render-ffmpeg.mjs", "./render-ffmpeg-text.mjs", "./sequence-assets.mjs",
+    "../src/prompt/camera.mjs", "../src/prompt/techniques.mjs", "../src/effects/cinematic.mjs",
+  ]) {
     hash.update(readFileSync(new URL(source, import.meta.url)));
   }
   return hash.update(process.env.VIDEO_STUDIO_FONT ?? "").digest("hex");
