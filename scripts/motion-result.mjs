@@ -76,9 +76,12 @@ function ratio(value) {
 
 function checkSequence(result) {
   const {frames, timing, media} = result.output;
-  check(result.producer.id === "motion" && result.producer.backend === "dom-chromium" &&
-    result.producer.distribution.kind === "sdk" && result.producer.distribution.id === "runefor-motion" &&
-    result.producer.version === result.producer.distribution.version, "UNSUPPORTED_PRODUCER");
+  const validMotion = result.producer.id === "motion" && result.producer.backend === "dom-chromium" &&
+    result.producer.distribution.kind === "sdk" && result.producer.distribution.id === "runefor-motion";
+  const validStudio = result.producer.id === "video-studio" &&
+    ["ffmpeg-filtergraph", "chromium-dom", "hero3d-webgl2", "hero3d-webgl2-motion"].includes(result.producer.backend) &&
+    result.producer.distribution.kind === "producer-package" && result.producer.distribution.id === "video-studio";
+  check((validMotion || validStudio) && result.producer.version === result.producer.distribution.version, "UNSUPPORTED_PRODUCER");
   check(result.requested.profile === media.profile && media.color.primaries === "unspecified" &&
     media.color.transfer === "unspecified", "UNSUPPORTED_PROFILE");
   const ids = new Set(), paths = new Set();
@@ -103,8 +106,12 @@ function checkSequence(result) {
   check(size <= 2048 * MiB && frames.length * media.width * media.height <= 4 * 1024 ** 3, "SEQUENCE_TOO_LARGE");
 }
 
+export function validateCommonContract(document) {
+  return Boolean(validate(document));
+}
+
 // Motion v1 emits non-interlaced RGB8/RGBA8 with IHDR, IDAT and IEND only.
-function inspectPng(bytes, media, inspectAlpha) {
+export function inspectPng(bytes, media, inspectAlpha) {
   check(bytes.subarray(0, 8).equals(Buffer.from([137,80,78,71,13,10,26,10])), "INVALID_PNG");
   const parts = [];
   let ended = false;

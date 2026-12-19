@@ -1,18 +1,19 @@
 import { createHash } from "node:crypto";
-import { createReadStream } from "node:fs";
+import { createReadStream, readFileSync } from "node:fs";
 import { constants, copyFile, mkdir, mkdtemp, rename, rm, stat, writeFile } from "node:fs/promises";
 import { dirname, extname, join, resolve } from "node:path";
 import { cameraEase, cameraPose } from "../src/prompt/camera.mjs";
 import { captionLayout } from "./render-ffmpeg-text.mjs";
 import { validateCopy, validatePlan } from "../src/prompt/plan.mjs";
-import { hyperframesAssets, runHyperframes, runHyperframesJob } from "./engine.mjs";
+import { hyperframesAssets, hyperframesPackage, runHyperframes, runHyperframesJob } from "./engine.mjs";
 import { checkLocalAssets } from "./local-assets.mjs";
-import { preflightRender, verifyMp4Profile, verifyVideoExport } from "./render-preflight.mjs";
+import { inspectTool, preflightRender, verifyMp4Profile, verifyVideoExport } from "./render-preflight.mjs";
 import { PlanError } from "../src/prompt/scene-schema.mjs";
 import { renderTiers } from "../src/prompt/render-contract.mjs";
 import { heroModels, motionHeroBackend } from "../src/prompt/hero-models.mjs";
 import { loadHeroAsset } from "./hero-assets.mjs";
 import { heroRuntimeFiles, heroScript } from "./hyperframes-hero-assets.mjs";
+import { loadMotionCore } from "./motion-sdk.mjs";
 import { resolveModelLayer } from "../src/hero3d/scene-presets.mjs";
 import { effectSeed } from "../src/effects/cinematic.mjs";
 import { effectParameters } from "../src/prompt/techniques.mjs";
@@ -23,6 +24,44 @@ const colors = {
   editorial: ["#f3eee3", "#221d1c", "#a84033"],
   bold: ["#202db2", "#fffbed", "#c7d875"],
 };
+
+export function styleGroundColor(style = "cinema") {
+  return (colors[style] ?? colors.cinema)[0];
+}
+
+// Binds the HyperFrames CLI/runtime, local browser + FFmpeg versions, Studio adapters,
+// Hero3D/shader patches and style fonts into a deterministic producer source_sha256.
+export function hyperframesRendererFingerprint({style = "cinema", backend = "chromium-dom"} = {}) {
+  const hash = createHash("sha256");
+  const hf = hyperframesPackage();
+  hash.update(`hyperframes:${hf.version}\0`);
+  hash.update(`browser:${inspectTool("browser") ?? ""}\0`);
+  hash.update(`ffmpeg:${inspectTool("ffmpeg") ?? ""}\0`);
+  hash.update(`backend:${backend}\0`);
+  const sourcesList = [
+    "./render-hyperframes.mjs",
+    "./hyperframes-hero-assets.mjs",
+    "./render-ffmpeg-text.mjs",
+    "../src/prompt/camera.mjs",
+    "../src/effects/cinematic.mjs",
+    "../src/hero3d/frame-lifecycle.mjs",
+    "../src/hero3d/hyperframes-hero.mjs",
+    "../src/hero3d/scene-presets.mjs",
+    "../.agents/skills/motionmaxxing/runtime/hero3d/hero3d.js",
+    "../.agents/skills/motionmaxxing/runtime/hero3d/vendor/addons/shaders/BokehShader.js",
+    "../.agents/skills/motionmaxxing/runtime/hero3d/vendor/addons/shaders/OutputShader.js",
+  ];
+  for (const rel of sourcesList) {
+    hash.update(readFileSync(new URL(rel, import.meta.url)));
+  }
+  if (backend === motionHeroBackend) {
+    hash.update(loadMotionCore().data);
+  }
+  for (const asset of hyperframesAssets(style)) {
+    hash.update(readFileSync(asset.source));
+  }
+  return hash.digest("hex");
+}
 
 function escapeText(value) {
   return value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
@@ -57,7 +96,8 @@ function sources(plan, assetsDir) {
   return {files, sequenceMap};
 }
 
-function documentFor({plan, copy, files, sequenceMap, metadata, quality, useMotion}) {
+function documentFor({plan, copy, files, sequenceMap, metadata, quality, useMotion, alphaMode = "opaque"}) {
+  const transparent = alphaMode === "straight";
   const {width, height, durationInFrames, fps} = metadata;
   const [ground, ink, accent] = colors[plan.style];
   const seconds = durationInFrames / fps;
@@ -83,7 +123,7 @@ function documentFor({plan, copy, files, sequenceMap, metadata, quality, useMoti
     }
     const model = layers?.find(layer => layer.kind === "model");
     const hasVisualMedia = Boolean(path || sequence);
-    let shape = hasVisualMedia || model ? "" : `<div class="shape" style="transform:rotate(${i * 17 - 21}deg)"></div>`;
+    let shape = hasVisualMedia || model || transparent ? "" : `<div class="shape" style="transform:rotate(${i * 17 - 21}deg)"></div>`;
     if (technique) {
       const id = `${video ? "video" : image ? "image" : sequence ? "sequence" : model ? "hero" : "camera"}-${i}`;
       if (!hasVisualMedia && !model) shape = `<div id="${id}" data-camera style="position:absolute;inset:0">${shape}</div>`;
@@ -127,8 +167,9 @@ function documentFor({plan, copy, files, sequenceMap, metadata, quality, useMoti
       const {size, text} = captionLayout(copy[key], width, height);
       return `<div id="caption-${i}-${j}" class="clip subtitle" data-track-kind="captions" data-track-index="5" data-start="${(startFrame + cueStart) / fps}" data-duration="${(endFrame - cueStart) / fps}" style="font-size:${size}px"><span>${escapeText(text)}</span></div>`;
     }).join("\n");
+    const sectionBg = transparent || (hasVisualMedia && !title && !body) ? ' style="background:transparent"' : "";
     return `${media}
-<section id="scene-${i}" ${timing} data-track-index="1" data-track-kind="graphics" data-media="${hasVisualMedia}"${hasVisualMedia && !title && !body ? ' style="background:transparent"' : ""}>
+<section id="scene-${i}" ${timing} data-track-index="1" data-track-kind="graphics" data-media="${hasVisualMedia}"${sectionBg}>
   ${shape}${canvas}${overlays}
   <div class="words">${title ? `<h1 style="font-size:${titleSize}px">${escapeText(copy[title])}</h1>` : ""}
   ${body ? `<p style="font-size:${bodySize}px">${escapeText(copy[body])}</p>` : ""}</div>
@@ -187,15 +228,18 @@ window.__hf.buildReady.studioSequences = (async () => {
   window.addEventListener("hf-seek", event => renderAt(Math.round(event.detail.time * fps)));
 })();
 </script>` : "";
+  const rootBg = transparent ? "transparent" : ground;
+  const mediaRule = transparent ? 'section[data-media="true"]{color:white;background:transparent}' :
+    'section[data-media="true"]{color:white;background:linear-gradient(0deg,rgba(6,8,12,.88),rgba(6,8,12,.18))}';
   return `<!doctype html>
 <html><head><meta charset="utf-8"><style>
 @font-face{font-family:StudioLatin;src:url("assets/latin.woff2")}
 @font-face{font-family:StudioKorean;src:url("assets/korean.woff2")}
 body{margin:0;font-family:StudioLatin,StudioKorean,sans-serif;color:${ink}}
-#main{position:relative;width:${width}px;height:${height}px;overflow:hidden;background:${ground}}
+#main{position:relative;width:${width}px;height:${height}px;overflow:hidden;background:${rootBg}}
 section,img,video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
-section{background:${ground};overflow:hidden}
-section[data-media="true"]{color:white;background:linear-gradient(0deg,rgba(6,8,12,.88),rgba(6,8,12,.18))}
+section{background:${rootBg};overflow:hidden}
+${mediaRule}
 .shape{position:absolute;right:-8%;top:-7%;width:68%;height:110%;border-radius:50%;background:repeating-radial-gradient(ellipse at 82% 55%,${ground} 0 23px,${accent} 27px 37px,${ground} 46px 57px)}
 .words{position:absolute;left:10%;bottom:12%;width:80%;overflow-wrap:anywhere;white-space:pre-wrap}
 h1,p{margin:0;line-height:1.23;letter-spacing:-.04em;text-shadow:0 1px 15px ${ground}30}
@@ -216,7 +260,7 @@ document.querySelectorAll("section.clip").forEach(scene => {
 timeline.to({}, {duration:${seconds}}, 0);
 window.__timelines = window.__timelines || {};
 window.__timelines.main = timeline;
-</script>${heroScript(heroScenes, metadata, {seed: plan.seed, quality, useMotion})}${sequenceScript}${effects.length ? `<script>
+</script>${heroScript(heroScenes, metadata, {seed: plan.seed, quality, useMotion, transparent})}${sequenceScript}${effects.length ? `<script>
 window.__hf = window.__hf || {};
 window.__hf.buildReady = window.__hf.buildReady || {};
 window.__hf.buildReady.studioEffects = import("./assets/cinematic-effects.mjs")
@@ -227,14 +271,14 @@ window.__hf.buildReady.studioEffects.catch(() => {});
 
 // Reusing the same generated project preserves edits made in the preview. A new
 // plan, copy or asset gets a new snapshot without replacing the previous one.
-async function snapshot(plan, copy, assetsDir, quality) {
+async function snapshot(plan, copy, assetsDir, quality, alphaMode = "opaque") {
   const metadata = validatePlan(plan);
   const preflight = preflightRender(plan, "hyperframes", {metadata});
   const useMotion = preflight.backend === motionHeroBackend;
   validateCopy(plan, copy);
   checkLocalAssets(plan, assetsDir);
   const {files: media, sequenceMap} = sources(plan, assetsDir);
-  const html = documentFor({plan, copy, files: media, sequenceMap, metadata, quality, useMotion});
+  const html = documentFor({plan, copy, files: media, sequenceMap, metadata, quality, useMotion, alphaMode});
   const root = resolve("private", plan.slug, "hyperframes");
   await mkdir(root, {recursive: true});
   const staging = await mkdtemp(join(root, ".build-"));
@@ -265,6 +309,24 @@ async function snapshot(plan, copy, assetsDir, quality) {
   } finally {
     await rm(staging, {recursive: true, force: true});
   }
+}
+
+export async function renderHyperframesSequence({plan, copy, assetsDir, rawDir, alphaMode = "opaque"}) {
+  const dir = await snapshot(plan, copy, assetsDir, "export", alphaMode);
+  const {workers, jobMs} = renderTiers.export;
+  await runHyperframesJob([
+    "render", dir,
+    "--format", "png-sequence",
+    "--fps", String(plan.fps),
+    "--output", resolve(rawDir),
+    "--workers", String(workers),
+    "--sdr",
+    "--no-best-effort",
+    "--browser-timeout", "30",
+    "--player-ready-timeout", "30000",
+    "--protocol-timeout", "30000",
+  ], {timeoutMs: jobMs});
+  return dir;
 }
 
 export async function renderHyperframes({plan, copy, assetsDir, output, preview = false, engineArgs = []}) {
@@ -302,3 +364,5 @@ export async function renderHyperframes({plan, copy, assetsDir, output, preview 
   }
   return runHyperframes(["render", dir, "--fps", String(plan.fps), "--output", resolve(output), ...engineArgs]);
 }
+
+export { documentFor as buildHyperframesDocument };
