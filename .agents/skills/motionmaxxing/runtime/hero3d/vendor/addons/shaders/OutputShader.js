@@ -54,7 +54,11 @@ const OutputShader = {
 
 		void main() {
 
-			gl_FragColor = texture2D( tDiffuse, vUv );
+			vec4 texel = texture2D( tDiffuse, vUv );
+			// hero3d patch: unpremultiply linear RGB before tone mapping and sRGB OETF so
+			// transparent DOF/bloom edges do not brighten into white halos on premultiplied canvases.
+			float alpha = clamp( texel.a, 0.0, 1.0 );
+			gl_FragColor = vec4( alpha > 1e-5 ? texel.rgb / alpha : vec3( 0.0 ), alpha );
 
 			// tone mapping
 
@@ -95,6 +99,8 @@ const OutputShader = {
 				gl_FragColor = sRGBTransferOETF( gl_FragColor );
 
 			#endif
+
+			gl_FragColor.rgb = min( gl_FragColor.rgb * alpha, vec3( alpha ) );
 
 		}`
 

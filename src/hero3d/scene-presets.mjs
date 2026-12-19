@@ -222,6 +222,7 @@ export function heroScene({THREE, rng, makeMaterial}, scene, seed, data) {
   const preset = scenePresets[scene.preset];
   const layout = preset?.layout(rng(seed));
   const options = {...lightingPresets[scene.lighting], ...preset?.options};
+  if (scene.transparent) delete options.background;
   if (scene.camera?.track === "rack-focus") {
     options.dof = {aperture: scene.camera.aperture, maxblur: scene.camera.maxBlur, focus: scene.camera.fromFocus};
   }
