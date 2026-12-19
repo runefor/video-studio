@@ -1,5 +1,7 @@
 // _cdp.mjs - shared zero-dependency Chrome DevTools Protocol helper (used by brand.mjs and render.mjs).
-// Not a CLI. Exports: findChrome, launchChrome, CDP, parseArgs, die.
+// Studio modification (2026-12): omit Page.bringToFront and add --no-startup-window/--silent-launch/windowsHide
+// in default headless mode to prevent focus stealing; skip chrome-headless-shell when headless is false.
+// Not a CLI. Exports: findChrome, buildCdpLaunchConfig, launchChrome, CDP, parseArgs, die.
 //
 //   const br = await launchChrome({ args: [...extra flags] });
 //   const page = await br.newPage({ width: 1920, height: 1080, scale: 1 });
@@ -22,15 +24,61 @@ export function helpFrom(metaUrl) {
   return out.join('\n');
 }
 
-export function findChrome() {
-  const c = [process.env.CHROME_PATH,
+const isHeadlessShell = (p) => Boolean(p) && /^(?:chrome-headless-shell|headless_shell)(?:\.exe)?$/i.test(path.basename(p));
+
+export function findChrome({ headless = true } = {}) {
+  const winCandidates = process.platform === 'win32'
+    ? [process.env.ProgramFiles, process.env['ProgramFiles(x86)'], process.env.LOCALAPPDATA]
+      .filter(Boolean)
+      .map((dir) => path.join(dir, 'Google', 'Chrome', 'Application', 'chrome.exe'))
+    : [];
+  const c = [
+    process.env.CHROME_PATH,
     '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
     '/Applications/Chromium.app/Contents/MacOS/Chromium',
     '/Applications/Google Chrome Canary.app/Contents/MacOS/Google Chrome Canary',
-    '/usr/bin/google-chrome', '/usr/bin/chromium', '/usr/bin/chromium-browser'];
-  const p = c.find((x) => x && fs.existsSync(x));
+    '/usr/bin/google-chrome',
+    '/usr/bin/chromium',
+    '/usr/bin/chromium-browser',
+    ...winCandidates,
+  ];
+  const p = c.find((x) => x && (headless || !isHeadlessShell(x)) && fs.existsSync(x));
   if (!p) die('Google Chrome not found (set CHROME_PATH)');
   return p;
+}
+
+export function buildCdpLaunchConfig({ args = [], width = 1920, height = 1080, headless = true, userDataDir } = {}) {
+  const isHeadless = Boolean(headless);
+  const flags = [
+    ...(isHeadless ? ['--headless=new', '--no-startup-window', '--silent-launch'] : []),
+    '--remote-debugging-port=0',
+    ...(userDataDir ? [`--user-data-dir=${userDataDir}`] : []),
+    `--window-size=${width},${height}`,
+    '--no-first-run',
+    '--no-default-browser-check',
+    '--disable-extensions',
+    '--disable-sync',
+    '--disable-notifications',
+    '--hide-scrollbars',
+    '--mute-audio',
+    '--force-color-profile=srgb',
+    '--disable-dev-shm-usage',
+    '--autoplay-policy=no-user-gesture-required',
+    '--disable-renderer-backgrounding',
+    '--disable-background-timer-throttling',
+    '--disable-backgrounding-occluded-windows',
+    '--disable-features=Translate,MediaRouter,OptimizationHints,DialMediaRouteProvider',
+    '--enable-unsafe-swiftshader',
+    '--ignore-gpu-blocklist',
+    '--disable-popup-blocking',
+    ...args,
+    'about:blank',
+  ].filter(Boolean);
+  return {
+    flags,
+    bringToFront: !isHeadless,
+    windowsHide: isHeadless,
+  };
 }
 
 // Minimal argv parser: flags = {name: 'string'|'bool'}; returns {pos:[], opt:{}}
@@ -70,7 +118,8 @@ export class CDP {
     });
   }
   static async connect(url) {
-    const ws = new WebSocket(url);
+    const WS = globalThis.WebSocket;
+    const ws = new WS(url);
     await new Promise((res, rej) => {
       ws.addEventListener('open', res, { once: true });
       ws.addEventListener('error', () => rej(new Error('cannot connect to ' + url)), { once: true });
@@ -90,17 +139,16 @@ export class CDP {
 }
 
 export async function launchChrome({ args = [], width = 1920, height = 1080, headless = true } = {}) {
-  const exe = findChrome();
+  const exe = findChrome({ headless });
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'md-chrome-'));
-  const flags = [
-    headless ? '--headless=new' : '', '--remote-debugging-port=0', `--user-data-dir=${dir}`,
-    `--window-size=${width},${height}`, '--no-first-run', '--no-default-browser-check', '--disable-extensions',
-    '--disable-sync', '--hide-scrollbars', '--mute-audio', '--force-color-profile=srgb', '--disable-dev-shm-usage',
-    '--autoplay-policy=no-user-gesture-required', '--disable-renderer-backgrounding', '--disable-background-timer-throttling',
-    '--disable-backgrounding-occluded-windows', '--disable-features=Translate,MediaRouter,OptimizationHints',
-    '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist', '--disable-popup-blocking', ...args, 'about:blank',
-  ].filter(Boolean);
-  const proc = spawn(exe, flags, { stdio: ['ignore', 'ignore', 'pipe'] });
+  const { flags, bringToFront, windowsHide } = buildCdpLaunchConfig({
+    args,
+    width,
+    height,
+    headless,
+    userDataDir: dir,
+  });
+  const proc = spawn(exe, flags, { stdio: ['ignore', 'ignore', 'pipe'], windowsHide });
   let dead = false, errTail = '';
   proc.on('exit', () => { dead = true; });
   const wsUrl = await new Promise((res, rej) => {
@@ -156,8 +204,10 @@ export async function launchChrome({ args = [], width = 1920, height = 1080, hea
     };
     await send('Page.enable'); await send('Runtime.enable');
     await page.setViewport(w, h, scale);
-    await send('Page.bringToFront').catch(() => {});
+    if (bringToFront) {
+      await send('Page.bringToFront').catch(() => {});
+    }
     return page;
   }
-  return { cdp, proc, version, newPage, close, exe };
+  return { cdp, proc, version, bringToFront, newPage, close, exe };
 }

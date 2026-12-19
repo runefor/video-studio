@@ -1,19 +1,23 @@
 import assert from "node:assert/strict";
 import {execFile, spawnSync} from "node:child_process";
 import {createHash} from "node:crypto";
-import {appendFile, cp, mkdtemp, readdir, readFile, rm, stat} from "node:fs/promises";
+import {appendFile, cp, mkdtemp, readdir, readFile, rm, stat, writeFile} from "node:fs/promises";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
 import test from "node:test";
 import {fileURLToPath} from "node:url";
 import {promisify} from "node:util";
-import {requireEditingDelivery} from "../src/prompt/render-contract.mjs";
+import {requireEditingDelivery, requireRenderResultDelivery} from "../src/prompt/render-contract.mjs";
 import {canonicalJson, verifyEditingBundle} from "./deliver.mjs";
+import {receiveMotionResult} from "./motion-result.mjs";
+import {encodeCanonicalPng} from "./png-canonical.mjs";
 
 const execute = promisify(execFile);
 const studio = fileURLToPath(new URL("./studio.mjs", import.meta.url));
 const sha256 = data => createHash("sha256").update(data).digest("hex");
 const haveFFmpeg = ["ffmpeg", "ffprobe"].every(bin => spawnSync(bin, ["-version"], {stdio: "ignore"}).status === 0);
+const haveDrawtext = haveFFmpeg &&
+  /\bdrawtext\b/.test(spawnSync("ffmpeg", ["-hide_banner", "-filters"], {encoding: "utf8"}).stdout ?? "");
 const editingHome = process.env.STUDIO_VERIFY_EDITING === "1" ? process.env.VIDEO_EDITING_HOME : undefined;
 
 async function workspace(t, env = {}) {
@@ -23,27 +27,108 @@ async function workspace(t, env = {}) {
   return {cwd, run: (...args) => execute(process.execPath, [studio, ...args], options)};
 }
 
-test("Editing delivery accepts only silent 25 fps FFmpeg plans within the frame limit", () => {
+test("Editing delivery accepts silent 25 fps FFmpeg and HyperFrames plans within the frame limit", () => {
   const plan = {fps: 25, scenes: []};
-  const metadata = {durationInFrames: 1500};
+  const metadata = {durationInFrames: 1500, width: 1080, height: 1080};
   assert.doesNotThrow(() => requireEditingDelivery(plan, "ffmpeg", metadata));
+  assert.doesNotThrow(() => requireEditingDelivery(plan, "hyperframes", metadata));
   for (const [changes, engine, field] of [
     [{fps: 30}, "ffmpeg", "fps"],
-    [{}, "hyperframes", "engine"],
+    [{fps: 30}, "hyperframes", "fps"],
+    [{}, "remotion", "engine"],
     [{music: "music.mp3"}, "ffmpeg", "audio"],
-    [{voiceover: "voice.wav"}, "ffmpeg", "audio"],
+    [{voiceover: "voice.wav"}, "hyperframes", "audio"],
+    [{scenes: [{id: "s1", kind: "card", frames: 25, narration: ["line-1"]}]}, "hyperframes", "audio"],
   ]) {
     assert.throws(() => requireEditingDelivery({...plan, ...changes}, engine, metadata),
       error => error.code === "UNSUPPORTED_PROFILE" && error.details.field === field);
   }
-  assert.throws(() => requireEditingDelivery(plan, "ffmpeg", {durationInFrames: 1501}), {code: "RESOURCE_LIMIT"});
+  const rainPlan = {
+    fps: 25,
+    scenes: [{
+      id: "s1", kind: "card", frames: 25,
+      layers: [{id: "fx", kind: "adjustment", effects: [{id: "r1", kind: "rain"}]}],
+    }],
+  };
+  assert.doesNotThrow(() => requireEditingDelivery(rainPlan, "hyperframes", metadata));
+  assert.throws(() => requireEditingDelivery(rainPlan, "ffmpeg", metadata), {code: "UNSUPPORTED_EFFECT"});
+  assert.throws(() => requireEditingDelivery(plan, "ffmpeg", {...metadata, durationInFrames: 1501}), {code: "RESOURCE_LIMIT"});
+});
+
+test("render-result delivery validates RGB24 and Straight RGBA8 profile constraints", () => {
+  const plan = {fps: 30, scenes: [{id: "s1", kind: "card", frames: 30}]};
+  const metadata = {durationInFrames: 30, width: 1080, height: 1080};
+  assert.equal(requireRenderResultDelivery(plan, "ffmpeg", metadata, "png-sequence-rgb/1").pixelFormat, "rgb24");
+  assert.equal(requireRenderResultDelivery(plan, "hyperframes", metadata, "png-sequence-rgb/1").pixelFormat, "rgb24");
+  assert.equal(requireRenderResultDelivery(plan, "hyperframes", metadata, "png-sequence-rgba/1").alphaMode, "straight");
+
+  assert.throws(() => requireRenderResultDelivery(plan, "ffmpeg", metadata, "png-sequence-rgba/1"),
+    error => error.code === "UNSUPPORTED_PROFILE" && error.details.eligible?.[0] === "hyperframes");
+  assert.throws(() => requireRenderResultDelivery(
+    {fps: 25, scenes: [{id: "s1", kind: "image", image: "bg.png", frames: 25}]},
+    "hyperframes", metadata, "png-sequence-rgba/1",
+  ), error => error.code === "UNSUPPORTED_PROFILE" && error.details.field === "background");
+  assert.throws(() => requireRenderResultDelivery(plan, "hyperframes", metadata, "prores-4444/1"),
+    error => error.code === "UNSUPPORTED_PROFILE" && error.details.field === "profile");
 });
 
 test("the sidecar uses Editing's canonical JSON form", () => {
   assert.equal(canonicalJson({b: 1, a: {d: "x", c: 2}}), '{"a":{"c":2,"d":"x"},"b":1}\n');
 });
 
-test("deliver writes exactly the hashed bundle and refuses unverified or unsupported hand-offs", {skip: !haveFFmpeg}, async t => {
+test("deliver writes render-result/1 + derivation/1 bundles and round-trips through receive-motion", {skip: !haveFFmpeg}, async t => {
+  const {cwd, run} = await workspace(t);
+  await run("make", "handoff check", "--slug", "handoff-01", "--fps", "25", "--seconds", "1", "--format", "square", "--draft");
+  const validBg = encodeCanonicalPng({
+    width: 4, height: 4, rgba: false,
+    scanlines: Buffer.from(Array.from({length: 4}, () => [0, ...Array(12).fill(40)]).flat()),
+  });
+  await writeFile(join(cwd, "public/handoff-01/bg.png"), validBg);
+
+  const planFile = join(cwd, "private/handoff-01/video.json");
+  const textless = {
+    schemaVersion: 1,
+    seed: 3,
+    slug: "handoff-01",
+    engine: "ffmpeg",
+    format: "square",
+    style: "cinema",
+    fps: 25,
+    scenes: [
+      {id: "scene-1", kind: "image", image: "bg.png", frames: 12},
+      {
+        id: "scene-2", kind: "card", frames: 13,
+        layers: [{id: "fx-1", kind: "adjustment", effects: [{id: "scan-1", kind: "optical-scan"}]}],
+      },
+    ],
+  };
+  await writeFile(planFile, JSON.stringify(textless, null, 2) + "\n");
+
+  const rrDir = join(cwd, "out/handoff-01/render-result");
+  const {stdout} = await run("deliver", "handoff-01", "--target", "render-result", "--derive-mov");
+  const summary = JSON.parse(stdout);
+  assert.equal(summary.schema, "render-result/1");
+  assert.equal(summary.profile, "png-sequence-rgb/1");
+  assert.equal(summary.frames, 25);
+  assert.equal(summary.verified, true);
+  assert.equal(summary.derivation.schema, "derivation/1");
+  assert.equal(summary.derivation.profile, "png-mov-rgb/1");
+  assert.deepEqual((await readdir(rrDir)).sort(), ["derivation.json", "frames", "movie.mov", "render-result.json"]);
+  assert.equal((await readdir(join(rrDir, "frames"))).length, 25);
+
+  const receipt = JSON.parse(await readFile(join(rrDir, "render-result.json"), "utf8"));
+  assert.equal(receipt.inputs.assets.length, 1);
+  assert.equal(receipt.inputs.assets[0].file.path, "bg.png");
+  assert.equal(receipt.inputs.assets[0].file.sha256, sha256(validBg));
+
+  const received = join(cwd, "out/received-01");
+  const reportPath = await receiveMotionResult(rrDir, received);
+  const report = JSON.parse(await readFile(reportPath, "utf8"));
+  assert.equal(report.verdict, "verified");
+  assert.equal(report.profile, "png-sequence-rgb/1");
+});
+
+test("deliver writes exactly the hashed bundle and refuses unverified or unsupported hand-offs", {skip: !haveDrawtext}, async t => {
   const {cwd, run} = await workspace(t);
   await run("make", "handoff check", "--slug", "handoff-01", "--fps", "25", "--seconds", "1", "--format", "square", "--draft");
   const bundle = join(cwd, "out/handoff-01/delivery");
@@ -79,7 +164,7 @@ test("deliver writes exactly the hashed bundle and refuses unverified or unsuppo
   await assert.rejects(stat(join(cwd, "out/handoff-30")), {code: "ENOENT"});
 });
 
-test("Editing's verify-asset accepts the bundle and rejects a tampered copy", {skip: !(haveFFmpeg && editingHome)}, async t => {
+test("Editing's verify-asset accepts the bundle and rejects a tampered copy", {skip: !(haveDrawtext && editingHome)}, async t => {
   const {cwd, run} = await workspace(t, {VIDEO_EDITING_HOME: editingHome});
   await run("make", "handoff check", "--slug", "handoff-01", "--fps", "25", "--seconds", "1", "--format", "square", "--draft");
   const result = JSON.parse((await run("deliver", "handoff-01", "--target", "editing")).stdout);

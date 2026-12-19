@@ -9,7 +9,7 @@ import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
 import { launchChrome } from "../.agents/skills/motionmaxxing/scripts/_cdp.mjs";
-import { localBrowser } from "./engine.mjs";
+import { isBrowserHeaded, localBrowser } from "./engine.mjs";
 import { createHash } from "node:crypto";
 import { heroGlb, heroManifest } from "./test-fixtures/hero-model.mjs";
 
@@ -49,8 +49,10 @@ for (const useMotion of [false, true]) {
 }
 
 async function verifyHero(t, useMotion) {
-  const browserPath = localBrowser();
-  assert.ok(browserPath, "Install Chrome or set HYPERFRAMES_BROWSER_PATH");
+  const headed = isBrowserHeaded();
+  const browserPath = localBrowser(process.env, {gui: false});
+  const inspectBrowserPath = localBrowser(process.env, {gui: headed});
+  assert.ok(browserPath && inspectBrowserPath, "Install Chrome or set HYPERFRAMES_BROWSER_PATH");
   const cwd = await mkdtemp(join(tmpdir(), "studio-hero-browser-"));
   t.after(() => rm(cwd, {recursive: true, force: true, maxRetries: 5}));
   const slug = "hero-01";
@@ -102,8 +104,8 @@ async function verifyHero(t, useMotion) {
   const snapshots = join(cwd, "private", slug, "hyperframes");
   const generated = join(snapshots, (await readdir(snapshots))[0]);
   const origin = await serve(t, {generated, legacy});
-  process.env.CHROME_PATH = browserPath;
-  const chrome = await launchChrome({args: ["--use-angle=swiftshader"]});
+  process.env.CHROME_PATH = inspectBrowserPath;
+  const chrome = await launchChrome({headless: !headed, args: ["--use-angle=swiftshader"]});
   t.after(() => chrome.close());
   const page = await chrome.newPage();
   await page.goto(origin + "/generated/index.html", {timeout: 7000});
