@@ -32,7 +32,9 @@ HyperFrames(HTML·GSAP)는 `npm ci`와 로컬 Chrome/Chromium 준비가 필요�
 
 `render`, `preview`, `sound`는 결과 옆에 재현 기록(`*.record.json`)을 남깁니다. `node scripts/studio.mjs verify <slug>`는 장면표, 문구, 소재와 결과 파일을 다시 해시하고 도구 버전을 확인합니다. 바뀐 것이 있으면 `STALE_INPUT`, `OUTPUT_CHANGED`, `TOOL_MISMATCH`로 알려 줍니다. 이 기록은 Video Studio 자체 형식이며 저장소 간 공통 렌더 결과 계약이 아닙니다. [재현 기록](architecture.md#reproduction-records)
 
-Shotcut으로 넘길 때는 오디오 트랙을 포함해 25fps로 출력하고, `VIDEO_EDITING_HOME`을 설정한 뒤 `npm run vedit`로 검증합니다. 프로젝트 전체를 재배포할 수 있는 라이선스는 아직 정해지지 않았습니다. [라이선스와 출처](../NOTICE.md)
+Shotcut(Video Editing)으로 무손실 영상을 넘길 때는 무음 25fps 장면표에서 `npm run studio -- deliver <slug> --target editing [--engine ffmpeg|hyperframes]`를 실행합니다(`VIDEO_EDITING_HOME`이 설정되어 있으면 Editing의 `verify-asset` 검증을 통과한 뒤에만 `asset.mov`와 `asset.json` 번들을 게시합니다). Hero3D나 파티클 이펙트를 투명 알파(`png-sequence-rgba/1`) 또는 불투명(`png-sequence-rgb/1`) 공통 `render-result/1` PNG 시퀀스로 내보내려면 `npm run studio -- deliver <slug> --target render-result --engine hyperframes [--profile png-sequence-rgba/1] [--derive-mov]`를 사용하며, 출력된 번들은 `receive-motion`과 `place-sequence --overlay`로 다시 다른 프로젝트에 무손실 합성할 수 있습니다.
+
+Video Studio의 자체 코드와 문서는 [MIT 라이선스](../LICENSE)를 따르며, 서드파티 엔진·스킬·글꼴·효과음 자산은 각각의 원 라이선스 조건을 유지합니다. [라이선스와 출처](../NOTICE.md)
 
 ## 한국어 내레이션과 자막
 
