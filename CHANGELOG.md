@@ -32,6 +32,7 @@ Changes promoted from `develop` to `main`. Each entry links the issue that holds
 - A generated HyperFrames project edited by hand is listed in the reproduction record, and `deliver` refuses it with `SNAPSHOT_EDITED`.
 - Git ignores documents, subtitles and more camera formats, the privacy check refuses them, and `npm run verify` runs that check first.
 - `deliver --profile png-sequence-rgba/1` accepts sequences in which some frames are fully opaque.
+- Long titles and body text stay inside the frame in HyperFrames, and both engines place them above the captions.
 
 ### Migration
 
@@ -39,6 +40,7 @@ Changes promoted from `develop` to `main`. Each entry links the issue that holds
 - Plans that already place a verified sequence at another frame rate no longer render. Render the sequence again at the plan's rate, then receive and place it. If several scenes are affected, first delete the `verification` field of each one in `private/<slug>/video.json`, because `place-sequence` and `undo` stop while another scene is still mismatched. Placing the new bundles pins them again.
 - Plans without `schemaVersion` keep rendering. Run `npm run studio -- migrate <slug>` before using `apply`, layers or effects, and `undo <slug>` to revert.
 - Stale-preview detection now also covers the FFmpeg build, the renderer code and `VIDEO_STUDIO_FONT`. Run `compare` again after upgrading FFmpeg or Studio.
+- Scenes with captions render their title and body higher than before, and long HyperFrames copy renders smaller. Render again to update existing videos.
 - Hero3D GLBs must contain triangle primitives with `POSITION` and `NORMAL`. Unused `TEXCOORD_n` sets are accepted. Models with `TANGENT`, `COLOR_n`, skins, morph targets or textures now fail with `UNSUPPORTED_MODEL` instead of rendering differently. Prerender those assets to an image or video scene.
 - `requirements.rendering` accepts only `raster`. Any other value fails with `UNSUPPORTED_RENDERING`.
 - On macOS, install Homebrew `ffmpeg-full`. The core `ffmpeg` formula has no `drawtext`.
