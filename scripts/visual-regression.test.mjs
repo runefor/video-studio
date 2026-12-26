@@ -11,7 +11,7 @@ import { validatePlan } from "../src/prompt/plan.mjs";
 import { requireRenderCapabilities } from "../src/prompt/render-contract.mjs";
 import { contactSheet, decodeFrames, frameIssue, inspectVideo, meanAbsoluteError, rerenderTolerance, sampleSize } from "./frame-qc.mjs";
 import { renderFFmpeg } from "./render-ffmpeg.mjs";
-import { verifyVideoExport } from "./render-preflight.mjs";
+import { decodeProbe, decodeTimeout, unverifiedPath, verifyVideoExport } from "./render-preflight.mjs";
 
 const studio = fileURLToPath(new URL("./studio.mjs", import.meta.url));
 const haveFFmpeg = ["ffmpeg", "ffprobe"].every(bin => spawnSync(bin, ["-version"], {stdio: "ignore"}).status === 0);
@@ -153,6 +153,11 @@ test("short and corrupted FFmpeg outputs fail the export check", {skip: !haveFFm
   const truncated = join(dir, "truncated.mp4");
   await writeFile(truncated, bytes.subarray(0, Math.floor(bytes.length * 0.6)));
   assert.throws(() => verifyVideoExport(truncated, metadata), {code: "INCOMPLETE_RENDER"});
+  // Same frame count and rate, but the second half starts one second late.
+  const hole = join(dir, "hole.mp4");
+  const cut = spawnSync("ffmpeg", ["-v", "error", "-i", output, "-c", "copy", "-bsf:v", "setts=ts=TS+gte(N\\,12)/TB", hole], {encoding: "utf8"});
+  assert.equal(cut.status, 0, cut.stderr);
+  assert.throws(() => verifyVideoExport(hole, metadata), {code: "INCOMPLETE_RENDER", message: /wrong time/});
   const damaged = Buffer.from(bytes);
   damaged.fill(0, 0, 64);
   const corrupt = join(dir, "corrupt.mp4");
@@ -189,4 +194,20 @@ test("copy the font cannot draw stops the render and names the characters", {ski
   const plan = fixture(25, 2, {scenes: [{id: "scene-1", kind: "card", frames: 2, title: "s1"}]});
   assert.throws(() => render(plan, "glyph.mp4", {copy: {s1: "가격 😀　안내"}, showText: true}),
     error => error.code === "MISSING_GLYPH" && error.details.characters.join() === "😀");
+});
+
+test("a slow decode check reports a timeout, not a broken video", {skip: process.platform === "win32"}, async t => {
+  assert.equal(decodeTimeout({width: 1920, height: 1080, frames: 25}), 60_000);
+  assert.equal(decodeTimeout({width: 1920, height: 1080, frames: 9000}), 900_000);
+  const {dir} = await workspace(t);
+  await writeFile(join(dir, "ffprobe"), "#!/bin/sh\nexec sleep 30\n", {mode: 0o755});
+  const path = process.env.PATH;
+  process.env.PATH = `${dir}:${path}`;
+  t.after(() => { process.env.PATH = path; });
+  assert.throws(() => decodeProbe("x.mp4", [], {width: 0, height: 0, frames: 0}, 200), {code: "VERIFICATION_TIMEOUT"});
+  const movie = join(dir, "movie.mp4"), keepAs = unverifiedPath(movie);
+  await writeFile(movie, "finished");
+  assert.throws(() => verifyVideoExport(movie, {width: 1, height: 1, fps: 25, durationInFrames: 1}, {keepAs, timeout: 200}),
+    {code: "VERIFICATION_TIMEOUT", details: {file: join(dir, "movie-unverified.mp4")}});
+  assert.equal(await readFile(keepAs, "utf8"), "finished");
 });

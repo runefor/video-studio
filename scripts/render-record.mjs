@@ -10,7 +10,7 @@ import { heroModels } from "../src/prompt/hero-models.mjs";
 import { requireRenderCapabilities } from "../src/prompt/render-contract.mjs";
 import { PlanError, planVersion } from "../src/prompt/scene-schema.mjs";
 import { validatePlan } from "../src/prompt/plan.mjs";
-import { inspectTool, projectEngine } from "./render-preflight.mjs";
+import { decodeProbe, inspectTool, projectEngine } from "./render-preflight.mjs";
 import { readJSON } from "./projects.mjs";
 import { collectSequenceAssets } from "./sequence-assets.mjs";
 
@@ -95,12 +95,11 @@ export function checkLoudness(loudness) {
   }
 }
 
-export function probeOutput(file, {loudness} = {}) {
-  const run = spawnSync("ffprobe", ["-v", "error", "-count_frames", "-show_entries",
-    "format=duration:stream=codec_type,codec_name,width,height,r_frame_rate,nb_read_frames,sample_rate,channels", "-of", "json", file],
-  {encoding: "utf8", windowsHide: true, timeout: 120_000});
-  if (run.error || run.status !== 0) throw new PlanError("OUTPUT_UNREADABLE", "ffprobe could not read the output");
-  const {streams = [], format} = JSON.parse(run.stdout);
+export function probeOutput(file, {loudness, size}) {
+  const probe = decodeProbe(file, ["-show_entries",
+    "format=duration:stream=codec_type,codec_name,width,height,r_frame_rate,nb_read_frames,sample_rate,channels"], size);
+  if (!probe) throw new PlanError("OUTPUT_UNREADABLE", "ffprobe could not read the output");
+  const {streams = [], format} = probe;
   const video = streams.find(stream => stream.codec_type === "video");
   const audio = streams.find(stream => stream.codec_type === "audio");
   return {
@@ -132,7 +131,7 @@ export function writeRecord({output, command, project, plan, engine, stage, inpu
     command: ["studio", ...command],
     inputs: [...inputs, ...extraInputs.map(hashInput)],
     tools: {...tools, ...extraTools},
-    output: {path: portablePath(output), sha256: sha256File(output), bytes: statSync(output).size, ...probeOutput(output, {loudness})},
+    output: {path: portablePath(output), sha256: sha256File(output), bytes: statSync(output).size, ...probeOutput(output, {loudness, size: {...metadata, frames: metadata.durationInFrames}})},
   };
   const file = recordFile(resolve(output));
   writeFileSync(file + ".tmp", JSON.stringify(record, null, 2) + "\n");
@@ -164,7 +163,7 @@ export function verifyRecord(file) {
     errors.push({code: "OUTPUT_CHANGED", message: "The output bytes differ from the record. Run the recorded command again.", path});
   } else {
     const loudness = audio?.loudness && measureLoudness(path);
-    const facts = probeOutput(path, {loudness});
+    const facts = probeOutput(path, {loudness, size: video ?? {width: 0, height: 0, frames: 0}});
     const same = near(facts.duration, duration) && isDeepStrictEqual(facts.video, video) &&
       isDeepStrictEqual({...facts.audio, loudness: undefined}, {...audio, loudness: undefined}) &&
       (!loudness || ["integrated", "truePeak"].every(key => near(loudness[key], audio.loudness[key]) && near(loudness.mono[key], audio.loudness.mono[key])));

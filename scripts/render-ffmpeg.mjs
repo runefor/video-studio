@@ -10,7 +10,7 @@ import { effectParameters } from "../src/prompt/techniques.mjs";
 import { validateCopy, validatePlan } from "../src/prompt/plan.mjs";
 import { PlanError } from "../src/prompt/scene-schema.mjs";
 import { checkLocalAssets } from "./local-assets.mjs";
-import { preflightRender, verifyMp4Profile, verifyVideoExport } from "./render-preflight.mjs";
+import { preflightRender, verifyMp4Profile, unverifiedPath, verifyVideoExport } from "./render-preflight.mjs";
 import { captionLayout, sceneTextLayout, textStyles } from "./render-ffmpeg-text.mjs";
 import { loadSequenceAsset } from "./sequence-assets.mjs";
 
@@ -488,7 +488,7 @@ export function renderFFmpeg({ plan, copy, assetsDir, output, scale = 1, showTex
     if (requested || plan.requirements?.output || plan.narrationSync) {
       verifyMp4Profile(result, profile, {audioSeconds: plan.narrationSync ? duration : undefined});
     }
-    if (plan.narrationSync) verifyVideoExport(result, {width: w, height: h, fps: plan.fps, durationInFrames: renderedFrames});
+    if (plan.narrationSync) verifyVideoExport(result, {width: w, height: h, fps: plan.fps, durationInFrames: renderedFrames}, {keepAs: scale === 1 ? unverifiedPath(target) : undefined});
     renameSync(result, target);
     return target;
   } finally {

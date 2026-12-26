@@ -8,7 +8,7 @@ import { resolveModelLayer } from "../src/hero3d/scene-presets.mjs";
 import { PlanError } from "../src/prompt/scene-schema.mjs";
 import { resolveLocalAsset } from "./local-assets.mjs";
 import { loadProject } from "./projects.mjs";
-import { projectEngine, verifyMp4Profile, verifyVideoExport } from "./render-preflight.mjs";
+import { projectEngine, verifyMp4Profile, unverifiedPath, verifyVideoExport } from "./render-preflight.mjs";
 import { checkLoudness, hashProjectInputs, measureLoudness, portablePath, recordFile, soundKitIdentity, verifyRecord, writeRecord } from "./render-record.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
@@ -80,7 +80,7 @@ export function soundProject(project, options = {}) {
       throw new PlanError("UNKNOWN_LICENSE", `Swap these sounds before publishing: ${[...result.unknown_licences, ...result.use_case_conflicts].join("; ")}`);
     }
     const staged = join(stage, "after.mp4");
-    verifyVideoExport(staged, metadata);
+    verifyVideoExport(staged, metadata, {keepAs: unverifiedPath(join(out, `${engine}-sound.mp4`))});
     verifyMp4Profile(staged, {container: "mp4", codec: "h264", pixelFormat: "yuv420p", audio: "aac"});
     // Measured again here, on the exact file that will be published.
     const loudness = measureLoudness(staged);

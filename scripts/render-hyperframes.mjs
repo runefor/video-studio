@@ -7,7 +7,7 @@ import { captionLayout, captionTop, wrap } from "./render-ffmpeg-text.mjs";
 import { validateCopy, validatePlan } from "../src/prompt/plan.mjs";
 import { hyperframesAssets, hyperframesPackage, runHyperframes, runHyperframesJob } from "./engine.mjs";
 import { checkLocalAssets } from "./local-assets.mjs";
-import { inspectTool, preflightRender, verifyMp4Profile, verifyVideoExport } from "./render-preflight.mjs";
+import { inspectTool, preflightRender, verifyMp4Profile, unverifiedPath, verifyVideoExport } from "./render-preflight.mjs";
 import { PlanError } from "../src/prompt/scene-schema.mjs";
 import { renderTiers } from "../src/prompt/render-contract.mjs";
 import { heroModels, motionHeroBackend } from "../src/prompt/hero-models.mjs";
@@ -379,7 +379,7 @@ export async function renderHyperframes({plan, copy, assetsDir, output, preview 
       await runHyperframesJob(["render", dir, "--fps", String(plan.fps), "--output", file, "--workers", String(workers),
         "--no-best-effort", "--browser-timeout", "30", "--player-ready-timeout", "30000", "--protocol-timeout", "30000"], {timeoutMs: jobMs});
       const metadata = validatePlan(plan);
-      verifyVideoExport(file, metadata);
+      verifyVideoExport(file, metadata, {keepAs: unverifiedPath(resolve(output))});
       if (plan.narrationSync) {
         verifyMp4Profile(file, {container: "mp4", codec: "h264", pixelFormat: "yuv420p", audio: "aac"},
           {audioSeconds: metadata.durationInFrames / metadata.fps});
