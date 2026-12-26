@@ -49,6 +49,7 @@ async function compare(project, change) {
   const {createChoices} = await import("./choices.mjs");
   const {id, a, b, page, seconds, startFrame} = await createChoices(project, {change});
   const range = startFrame ? `${seconds}초 (${startFrame}프레임부터)` : `${seconds}초`;
+  if (!change) console.log("안을 선택하면 모든 장면의 카메라 기법이 그 안의 것으로 바뀝니다.");
   console.log(`A/B 시안 · ${range}\n  A ${a}\n  B ${b}\n  ${page}\n  npm run studio -- choose ${project.slug} A --id ${id}`);
 }
 
@@ -225,6 +226,7 @@ async function main([command, ...args]) {
     }});
     if (values.help) return console.log(usage);
     if (values.file !== undefined && positionals.length) throw new Error("Supply a prompt or --file, one at a time.");
+    if (values.technique !== undefined && values.choices) throw new Error("--technique로 기법을 정하면 A/B 시안을 만들지 않습니다. --choices와 --technique 중 하나만 지정하세요.");
     const prompt = values.file === undefined ? positionals.join(" ") : readFileSync(values.file === "-" ? 0 : values.file, "utf8");
     let brief;
     let assets = [];
@@ -255,7 +257,8 @@ async function main([command, ...args]) {
     const picks = recommendTechniques(prompt, 2).map(item => item.name);
     console.log(`기법 후보 · ${picks.join(" / ")}\n  npm run studio -- guide --project ${project.slug}`);
     if (values.draft) return;
-    if (values.media !== undefined || values.choices) return compare(project);
+    // Both A/B variants replace every camera move, so a requested technique renders directly.
+    if ((values.media !== undefined && values.technique === undefined) || values.choices) return compare(project);
     await runProject(project, "render", []);
     return;
   }

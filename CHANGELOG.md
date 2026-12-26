@@ -37,6 +37,7 @@ Changes promoted from `develop` to `main`. Each entry links the issue that holds
 - The final frame check allows more time for long videos and reports `VERIFICATION_TIMEOUT` instead of `INCOMPLETE_RENDER` when it runs out, keeping the video as `<engine>-unverified.mp4`. It also rejects a video whose frames are shown at the wrong time.
 - `edit` and `undo` work on narrated projects. They say when `narrate` has to run again, and rendering still stops with `STALE_NARRATION` until then.
 - `render <slug>` with an unknown option no longer deletes the record of the finished render.
+- `make --technique` with `--media` renders directly, because choosing an A/B variant replaced the requested technique. `--technique` with `--choices` is refused.
 
 ### Migration
 
@@ -45,6 +46,7 @@ Changes promoted from `develop` to `main`. Each entry links the issue that holds
 - Plans without `schemaVersion` keep rendering. Run `npm run studio -- migrate <slug>` before using `apply`, layers or effects, and `undo <slug>` to revert.
 - Stale-preview detection now also covers the FFmpeg build, the renderer code and `VIDEO_STUDIO_FONT`. Run `compare` again after upgrading FFmpeg or Studio.
 - Scenes with captions render their title and body higher than before, and long HyperFrames copy renders smaller. Render again to update existing videos.
+- `make --media --technique` no longer makes A/B samples. Leave out `--technique` to get them.
 - Hero3D GLBs must contain triangle primitives with `POSITION` and `NORMAL`. Unused `TEXCOORD_n` sets are accepted. Models with `TANGENT`, `COLOR_n`, skins, morph targets or textures now fail with `UNSUPPORTED_MODEL` instead of rendering differently. Prerender those assets to an image or video scene.
 - `requirements.rendering` accepts only `raster`. Any other value fails with `UNSUPPORTED_RENDERING`.
 - On macOS, install Homebrew `ffmpeg-full`. The core `ffmpeg` formula has no `drawtext`.
