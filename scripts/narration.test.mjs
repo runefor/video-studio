@@ -7,7 +7,8 @@ import { delimiter, join } from "node:path";
 import { cameraPose, cameraProgress } from "../src/prompt/camera.mjs";
 import { narrationFingerprint, validateCopy, validatePlan } from "../src/prompt/plan.mjs";
 import { formatCopyTable } from "../src/shared/copy-table.mjs";
-import { undoPlan } from "./history.mjs";
+import { editScene, undoPlan } from "./history.mjs";
+import { loadProject } from "./projects.mjs";
 import { assembleNarration, discoverNarrationBackend, narrateProject, parseMacVoices, sanitizeMacSpeechText, windowsSpeechArgs } from "./narrate.mjs";
 import { preflightRender } from "./render-preflight.mjs";
 import { renderFFmpeg } from "./render-ffmpeg.mjs";
@@ -124,7 +125,7 @@ test("FFmpeg burns Korean captions only within the inclusive-start, exclusive-en
 
 test("narrateProject runs end to end on POSIX platforms, writes frame-synced captions and supports undo", {
   skip: !hasFfmpeg || process.platform === "win32",
-}, t => {
+}, async t => {
   const cwd = mkdtempSync(join(tmpdir(), "studio-posix-narrate-"));
   const binDir = join(cwd, "bin");
   mkdirSync(binDir, {recursive: true});
@@ -188,6 +189,30 @@ exec ffmpeg -nostdin -v error -f lavfi -i "sine=frequency=440:duration=0.4:sampl
   assert.match(updated.narrationSync, /^[a-f0-9]{64}$/);
   assert.deepEqual(updated.scenes[0].captions, [{key: "line-1", startFrame: 10, endFrame: 20}]);
 
+  // Editing narrated scenes is allowed, but the stale plan does not render until narrate runs again.
+  await editScene(project, 1, {addSeconds: "1", compare: false});
+  assert.equal(JSON.parse(readFileSync(planFile, "utf8")).scenes[0].frames, 75);
+  assert.throws(() => loadProject(project), {code: "STALE_NARRATION"});
+  undoPlan(project);
+  assert.deepEqual(JSON.parse(readFileSync(planFile, "utf8")), updated);
+
+  // Shortening past a generated caption works too, and narrate then makes the plan renderable again.
+  await editScene(project, 1, {seconds: "0.6", compare: false});
+  assert.deepEqual(JSON.parse(readFileSync(planFile, "utf8")).scenes[0].captions, [{key: "line-1", startFrame: 10, endFrame: 15}]);
+  undoPlan(project);
+  await editScene(project, 1, {addSeconds: "1", compare: false});
+  narrateProject(project);
+  assert.equal(loadProject(project).plan.scenes[0].frames, 75);
+  undoPlan(project);
+  undoPlan(project);
+  assert.deepEqual(JSON.parse(readFileSync(planFile, "utf8")), updated);
+
+  // Copy edited after narrate must not lock the history either.
+  const copyFile = join(cwd, "public", slug, "copy.md");
+  await editScene(project, 1, {technique: "push-in", compare: false});
+  writeFileSync(copyFile, formatCopyTable({"line-1": "다른 문장입니다."}));
+  undoPlan(project);
+  assert.throws(() => loadProject(project), {code: "STALE_NARRATION"});
   undoPlan(project);
   assert.deepEqual(JSON.parse(readFileSync(planFile, "utf8")), initialPlan);
 });

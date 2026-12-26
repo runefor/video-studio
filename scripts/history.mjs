@@ -127,7 +127,7 @@ function revise(project, transform, preview) {
     const current = readJSON(project.file);
     const plan = transform(globalThis.structuredClone(current));
     if (!plan || typeof plan !== "object") throw new Error("수정된 영상 계획이 필요합니다.");
-    const context = loadProject(project, plan);
+    const context = loadProject(project, plan, {allowStaleNarration: true});
     if (isDeepStrictEqual(current, plan)) return {plan};
     const file = join(dirname(project.file), "history.json");
     const history = readHistory(file, current);
@@ -154,7 +154,7 @@ export function undoPlan(project) {
     const last = history.at(-1);
     if (!last) throw new Error("되돌릴 수정 내역이 없습니다.");
     if (last.after !== fingerprint(current)) throw new Error("마지막 수정 이후 video.json이 직접 변경되었습니다. 현재 변경 사항을 확인하세요.");
-    loadProject(project, last.before);
+    loadProject(project, last.before, {allowStaleNarration: true});
     // Keep the last transition until the next read observes the restored plan.
     // Replacing video.json is the only commit point for both forward edits and undo.
     atomicJSON(file, history);
@@ -205,6 +205,12 @@ export function editScene(project, number, {seconds, addSeconds, technique, comp
       const delta = Math.round(Number(value) * plan.fps);
       scene.frames = seconds !== undefined ? delta : scene.frames + delta;
       if (!Number.isSafeInteger(scene.frames) || scene.frames < 1) throw new Error("장면 길이는 한 프레임 이상이어야 합니다.");
+      // narrate writes these captions again, so the ones past a shorter ending must not block the edit.
+      if (plan.narrationSync && scene.captions) {
+        scene.captions = scene.captions.filter(cue => cue.startFrame < scene.frames)
+          .map(cue => ({...cue, endFrame: Math.min(cue.endFrame, scene.frames)}));
+        if (!scene.captions.length) delete scene.captions;
+      }
     }
     if (technique !== undefined) applyTechnique(plan, number, {technique});
     return plan;

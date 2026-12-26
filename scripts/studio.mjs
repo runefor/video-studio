@@ -52,6 +52,12 @@ async function compare(project, change) {
   console.log(`A/B 시안 · ${range}\n  A ${a}\n  B ${b}\n  ${page}\n  npm run studio -- choose ${project.slug} A --id ${id}`);
 }
 
+function noteStaleNarration(project) {
+  if (loadProject(project, undefined, {allowStaleNarration: true}).staleNarration) {
+    console.log(`내레이션이 바뀐 장면표와 맞지 않습니다. 렌더하기 전에 다시 만드세요.\n  npm run studio -- narrate ${project.slug}`);
+  }
+}
+
 async function main([command, ...args]) {
   if (!command || command === "help" || command === "--help") return console.log(usage);
   if (command === "receive-motion") {
@@ -75,7 +81,8 @@ async function main([command, ...args]) {
     if (values.json) return console.log(JSON.stringify(result, null, 2));
     const roleLabel = result.role === "overlay" ? `오버레이 (${result.layerId})` : "배경 시퀀스";
     const pinLabel = result.verification ? ` · 영수증 고정 (${result.verification.path})` : "";
-    return console.log(`${result.slug} · 장면 ${result.scene} · ${roleLabel} · ${result.sequence}${pinLabel}\n  되돌리기: npm run studio -- undo ${result.slug}`);
+    console.log(`${result.slug} · 장면 ${result.scene} · ${roleLabel} · ${result.sequence}${pinLabel}\n  되돌리기: npm run studio -- undo ${result.slug}`);
+    return noteStaleNarration(findProject(slug));
   }
   if (command === "techniques") {
     const {values} = parseArgs({args, options: {engine: string}});
@@ -189,14 +196,15 @@ async function main([command, ...args]) {
     const {editScene, undoPlan} = await import("./history.mjs");
     if (command === "undo") {
       undoPlan(project);
-      return console.log(`${slug} · 이전 장면표로 복원했습니다.`);
+      console.log(`${slug} · 이전 장면표로 복원했습니다.`);
+      return noteStaleNarration(project);
     }
     const result = editScene(project, Number(item), {
       seconds: values.seconds, addSeconds: values["add-seconds"], technique: values.technique, compare: !values["no-compare"],
     });
     console.log(`${slug} · ${item}번 장면 수정`);
     if (result.page) console.log(`수정 전후 비교 · ${result.page}`);
-    return;
+    return noteStaleNarration(project);
   }
   if (command === "guide") {
     if (args.includes("--help")) return console.log(usage);
@@ -207,7 +215,8 @@ async function main([command, ...args]) {
     if (positionals.length !== 3) throw new Error(usage);
     const [slug, scene, technique] = positionals;
     setSceneTechnique(findProject(slug), Number(scene), technique, techniqueSettings(values));
-    return console.log(`${slug} · 장면 ${scene} · ${technique}\n  npm run studio -- preview ${slug}\n  되돌리기: npm run studio -- undo ${slug}`);
+    console.log(`${slug} · 장면 ${scene} · ${technique}\n  npm run studio -- preview ${slug}\n  되돌리기: npm run studio -- undo ${slug}`);
+    return noteStaleNarration(findProject(slug));
   }
   if (command === "make") {
     const {values, positionals} = parseArgs({args, allowPositionals: true, options: {
