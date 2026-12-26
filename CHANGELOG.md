@@ -21,6 +21,7 @@ Changes promoted from `develop` to `main`. Each entry links the issue that holds
 
 ### Fixed
 
+- MTS, M2TS, TS and AVI clips with B-frames no longer stall the FFmpeg render when a scene needs the whole clip. A stalled FFmpeg process now ends in an error.
 - `repair` no longer extends scenes of a project with a `voiceover`, which moved captions and cuts away from the recording.
 
 ### Migration

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile, spawnSync } from "node:child_process";
+import { readFileSync, writeFileSync } from "node:fs";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -37,6 +38,49 @@ test("frame checks flag black, flat and missing frames and measure differences",
   assert.equal(meanAbsoluteError(gradient, gradient), 0);
   assert.equal(meanAbsoluteError(Buffer.alloc(size), Buffer.alloc(size, 3)), 3);
   assert.equal(meanAbsoluteError(Buffer.alloc(3), Buffer.alloc(6)), Infinity);
+});
+
+// Clears PTS and DTS in every second video PES header, which MPEG-TS permits.
+function dropTimestamps(file) {
+  const data = readFileSync(file);
+  let pictures = 0;
+  for (let at = 0; at < data.length; at += 188) {
+    const start = at + 4 + (data[at + 3] & 0x20 ? data[at + 4] + 1 : 0);
+    if (!(data[at + 1] & 0x40) || data.readUIntBE(start, 3) !== 1 || data[start + 3] !== 0xe0 || pictures++ % 2 === 0) continue;
+    data[start + 7] &= 0x3f;
+    data.fill(0xff, start + 9, start + 9 + data[start + 8]);
+  }
+  assert.ok(pictures > 2);
+  writeFileSync(file, data);
+}
+
+test("MPEG-TS and AVI clips with B-frames loop past their end instead of stalling", {skip: !haveFFmpeg, timeout: 120_000}, async t => {
+  const {dir, render} = await workspace(t);
+  const make = (file, format) => {
+    const made = spawnSync("ffmpeg", ["-v", "error", "-f", "lavfi", "-i", "testsrc2=size=128x128:rate=25:duration=1",
+      "-c:v", "libx264", "-bf", "2", "-pix_fmt", "yuv420p", "-f", format, join(dir, file)], {encoding: "utf8"});
+    assert.equal(made.status, 0, made.stderr);
+  };
+  const frames = (file, count) => {
+    const output = `${file}-${count}.mp4`;
+    render(fixture(25, count, {scenes: [{id: "scene-1", kind: "video", video: file, frames: count}]}), output, {scale: 128 / 1080});
+    return decodeFrames(join(dir, output));
+  };
+  make("clip.mp4", "mp4");
+  const reference = frames("clip.mp4", 25);
+  // Naming the source frame shown catches dropped, repeated and reordered frames.
+  const shown = frame => {
+    const errors = reference.map(source => meanAbsoluteError(frame, source));
+    return errors.indexOf(Math.min(...errors));
+  };
+  // The extension does not matter: clip.mpg is MPEG-TS under another name.
+  for (const [file, format] of [["clip.mts", "mpegts"], ["clip.mpg", "mpegts"], ["clip.avi", "avi"], ["gaps.mts", "mpegts"]]) {
+    make(file, format);
+    if (file === "gaps.mts") dropTimestamps(join(dir, file));
+    for (const count of [10, 60]) {
+      assert.deepEqual(frames(file, count).map(shown), Array.from({length: count}, (_, i) => i % 25), `${file}, ${count} frames`);
+    }
+  }
 });
 
 test("NTSC rates fail explicitly because prompt plans use integer 25 or 30 fps", async t => {
