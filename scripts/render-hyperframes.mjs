@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { createReadStream, readFileSync } from "node:fs";
 import { constants, copyFile, mkdir, mkdtemp, rename, rm, stat, writeFile } from "node:fs/promises";
-import { dirname, extname, join, resolve } from "node:path";
+import { dirname, extname, join, relative, resolve } from "node:path";
 import { cameraEase, cameraPose } from "../src/prompt/camera.mjs";
 import { captionLayout } from "./render-ffmpeg-text.mjs";
 import { validateCopy, validatePlan } from "../src/prompt/plan.mjs";
@@ -269,6 +269,12 @@ window.__hf.buildReady.studioEffects.catch(() => {});
 </script>` : ""}</body></html>`;
 }
 
+async function digest(file) {
+  const hash = createHash("sha256");
+  for await (const chunk of createReadStream(file)) hash.update(chunk);
+  return hash.digest("hex");
+}
+
 // Reusing the same generated project preserves edits made in the preview. A new
 // plan, copy or asset gets a new snapshot without replacing the previous one.
 async function snapshot(plan, copy, assetsDir, quality, alphaMode = "opaque") {
@@ -299,20 +305,30 @@ async function snapshot(plan, copy, assetsDir, quality, alphaMode = "opaque") {
     }
     await writeFile(join(staging, "index.html"), html);
     const dest = join(root, hash.digest("hex").slice(0, 20));
+    const editedFiles = [];
     try {
       await rename(staging, dest);
     } catch (error) {
       if (!["EEXIST", "ENOTEMPTY", "EPERM"].includes(error.code)) throw error;
       if (!(await stat(join(dest, "index.html"), {throwIfNoEntry: false}))?.isFile()) throw error;
+      for (const name of ["index.html", ...files.map(file => join("assets", file.name))]) {
+        const [generated, sha256] = await Promise.all([staging, dest].map(dir => digest(join(dir, name))));
+        if (generated !== sha256) editedFiles.push({file: relative(process.cwd(), join(dest, name)), sha256});
+      }
     }
-    return dest;
+    return {dir: dest, editedFiles};
   } finally {
     await rm(staging, {recursive: true, force: true});
   }
 }
 
 export async function renderHyperframesSequence({plan, copy, assetsDir, rawDir, alphaMode = "opaque"}) {
-  const dir = await snapshot(plan, copy, assetsDir, "export", alphaMode);
+  const {dir, editedFiles} = await snapshot(plan, copy, assetsDir, "export", alphaMode);
+  // The receipt names video.json and copy.md as the only source, so hand edits cannot be delivered under it.
+  if (editedFiles.length) {
+    throw new PlanError("SNAPSHOT_EDITED", `The generated HyperFrames project was edited by hand: ${relative(process.cwd(), dir)}. Move the change into video.json or copy.md, or rename that folder, then deliver again.`,
+      {files: editedFiles.map(({file}) => file)});
+  }
   const {workers, jobMs} = renderTiers.export;
   await runHyperframesJob([
     "render", dir,
@@ -340,8 +356,11 @@ export async function renderHyperframes({plan, copy, assetsDir, output, preview 
   if (verified && !preview && engineArgs.length) {
     throw new PlanError("UNSUPPORTED_PROFILE", "Hero3D, sequence and narrated exports use fixed HyperFrames capture settings");
   }
-  const dir = await snapshot(plan, copy, assetsDir, preview ? "preview" : "export");
+  const {dir, editedFiles} = await snapshot(plan, copy, assetsDir, preview ? "preview" : "export");
   console.log(`HyperFrames project: ${dir}`);
+  if (editedFiles.length) {
+    console.log(`이 폴더에서 직접 고친 파일을 사용합니다. video.json과 copy.md의 내용과 다를 수 있습니다.\n${editedFiles.map(({file}) => `  ${file}`).join("\n")}`);
+  }
   if (preview) return runHyperframes(["preview", dir, ...engineArgs]);
   await mkdir(dirname(resolve(output)), {recursive: true});
   if (verified) {
@@ -358,12 +377,13 @@ export async function renderHyperframes({plan, copy, assetsDir, output, preview 
           {audioSeconds: metadata.durationInFrames / metadata.fps});
       }
       await rename(file, resolve(output));
-      return;
+      return {editedFiles};
     } finally {
       await rm(staging, {recursive: true, force: true});
     }
   }
-  return runHyperframes(["render", dir, "--fps", String(plan.fps), "--output", resolve(output), ...engineArgs]);
+  runHyperframes(["render", dir, "--fps", String(plan.fps), "--output", resolve(output), ...engineArgs]);
+  return {editedFiles};
 }
 
 export { documentFor as buildHyperframesDocument };

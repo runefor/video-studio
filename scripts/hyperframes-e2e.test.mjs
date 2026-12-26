@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, relative, sep } from "node:path";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 import { buildCdpLaunchConfig, findChrome } from "../.agents/skills/motionmaxxing/scripts/_cdp.mjs";
 import { isBrowserHeaded, isHeadlessShellBinary, localBrowser } from "./engine.mjs";
 import {
@@ -142,3 +144,34 @@ test(
     assert.equal(result.shuffledSeekDeterministic, true);
   },
 );
+
+test("HyperFrames records hand edits and never delivers them", {
+  skip: process.env.STUDIO_VERIFY_HYPERFRAMES_E2E !== "1", timeout: 300_000,
+}, t => {
+  const cwd = mkdtempSync(join(tmpdir(), "studio-hf-edits-"));
+  t.after(() => rmSync(cwd, {recursive: true, force: true}));
+  const studio = fileURLToPath(new URL("./studio.mjs", import.meta.url));
+  const run = (...args) => spawnSync(process.execPath, [studio, ...args], {cwd, encoding: "utf8"});
+  const make = slug => assert.equal(run("make", "문구: 원본 문구", "--slug", slug, "--engine", "hyperframes", "--seconds", "1",
+    "--fps", "25", "--format", "square", "--draft").status, 0);
+  const verify = slug => JSON.parse(run("verify", slug, "--json").stdout)[0];
+
+  make("edit-01");
+  assert.equal(run("render", "edit-01").status, 0);
+  assert.equal(verify("edit-01").status, "verified");
+  const root = join(cwd, "private/edit-01/hyperframes");
+  const page = join(root, readdirSync(root)[0], "index.html");
+  const original = readFileSync(page, "utf8");
+  writeFileSync(page, original.replace("원본 문구", "수정된 문구"));
+  const edited = run("render", "edit-01");
+  assert.equal(edited.status, 0, edited.stderr);
+  assert.match(edited.stdout, /직접 고친 파일/);
+  const record = JSON.parse(readFileSync(join(cwd, "out/edit-01/hyperframes.record.json"), "utf8"));
+  assert.deepEqual(record.inputs.filter(input => input.role === "edited-snapshot").map(input => input.path), [relative(cwd, page).split(sep).join("/")]);
+  writeFileSync(page, original);
+  assert.equal(verify("edit-01").errors[0].code, "STALE_INPUT");
+  writeFileSync(page, original.replace("원본 문구", "수정된 문구"));
+  const delivered = run("deliver", "edit-01", "--target", "render-result", "--engine", "hyperframes");
+  assert.notEqual(delivered.status, 0);
+  assert.match(delivered.stderr, /edited by hand/);
+});
