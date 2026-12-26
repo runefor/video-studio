@@ -29,11 +29,15 @@ export function rendererFingerprint() {
   return hash.update(process.env.VIDEO_STUDIO_FONT ?? "").digest("hex");
 }
 
-function ffmpeg(cwd, args) {
+// A stalled FFmpeg must end in an error. SIGKILL also stops one that ignores SIGTERM.
+function ffmpeg(cwd, args, frames) {
+  // ponytail: fixed allowance per frame, watch FFmpeg progress if a real render needs longer
+  const timeout = 600_000 + frames * 2_000;
   const run = spawnSync("ffmpeg", ["-nostdin", "-hide_banner", "-loglevel", "error", "-y", ...args], {
-    cwd, encoding: "utf8", maxBuffer: 4 * 1024 * 1024,
+    cwd, encoding: "utf8", maxBuffer: 4 * 1024 * 1024, timeout, killSignal: "SIGKILL",
   });
   if (run.error?.code === "ENOENT") throw new Error("Install FFmpeg with drawtext, libx264 and AAC support.");
+  if (run.error?.code === "ETIMEDOUT") throw new Error(`FFmpeg did not finish within ${Math.round(timeout / 60_000)} minutes.`);
   if (run.error) throw run.error;
   if (run.status !== 0) throw new Error(`FFmpeg failed: ${run.stderr.trim() || run.signal}`);
 }
@@ -216,6 +220,25 @@ function effectFilter(effect, i, plan, sceneFrames, w, h) {
   }
 }
 
+// Looping an MPEG-TS (MTS, M2TS, TS) or AVI clip with B-frames never ends in FFmpeg, so loop a copy in Matroska.
+function loopableVideo(cwd, file, index, scene, fps) {
+  const format = spawnSync("ffprobe", ["-v", "error", "-protocol_whitelist", "file,pipe", "-show_entries", "format=format_name",
+    "-of", "csv=p=0", file], {encoding: "utf8", timeout: 30_000}).stdout?.trim();
+  if (!["mpegts", "avi"].includes(format)) return file;
+  const copy = `clip-${index}.mkv`;
+  // One spare second keeps every frame a scene shorter than the clip needs.
+  const remux = codec => ffmpeg(cwd, ["-protocol_whitelist", "file,pipe", "-i", file, "-map", "0:v:0",
+    ...codec, "-t", String(scene.frames / fps + 1), copy], scene.frames);
+  try {
+    remux(["-c", "copy"]);
+  } catch {
+    // Matroska refuses packets without timestamps (AVI has none for B-frames). Decode those as a plain render would:
+    // genpts would misplace frames, and without the plan rate FFmpeg may guess half of it.
+    remux(["-vf", `fps=${fps}`, "-c:v", "libx264", "-preset", "veryfast", "-crf", "10"]);
+  }
+  return copy;
+}
+
 function sceneVideo({ cwd, scene, plan, copy, assetsDir, w, h, index, fonts, showText, logo, frames, skip, png }) {
   const { ink, accent, serif } = textStyles[plan.style];
   const visual = scene.image || scene.video || scene.sequence;
@@ -226,6 +249,7 @@ function sceneVideo({ cwd, scene, plan, copy, assetsDir, w, h, index, fonts, sho
       sequence: scene.sequence,
       verification: scene.verification,
       requiredFrames: scene.frames,
+      fps: plan.fps,
       label: `${scene.id ?? `Scene ${index + 1}`} background`,
     }, assetsDir, plan.slug);
     const pattern = stageSequenceFrames(cwd, `seq-bg-${index}`, seq.frames);
@@ -233,7 +257,8 @@ function sceneVideo({ cwd, scene, plan, copy, assetsDir, w, h, index, fonts, sho
     filters = [`fps=${plan.fps}`, ...cover];
   } else if (visual) {
     const file = join(assetsDir, visual);
-    input = scene.image ? stillInput(file) : ["-stream_loop", "-1", "-protocol_whitelist", "file,pipe", "-i", file];
+    input = scene.image ? stillInput(file) : ["-stream_loop", "-1", "-protocol_whitelist", "file,pipe",
+      "-i", loopableVideo(cwd, file, index, scene, plan.fps)];
     // Loop a decoded still, including images in containers (HEIF/AVIF). Looping
     // the input demuxer instead can spin forever on an ordinary single JPEG.
     filters = scene.image
@@ -274,6 +299,7 @@ function sceneVideo({ cwd, scene, plan, copy, assetsDir, w, h, index, fonts, sho
           sequence: layer.sequence,
           verification: layer.verification,
           requiredFrames: end - start,
+          fps: plan.fps,
           isOverlay: true,
           opacity,
           label: `Overlay ${layer.id}`,
@@ -343,7 +369,7 @@ function sceneVideo({ cwd, scene, plan, copy, assetsDir, w, h, index, fonts, sho
   // A PNG delivery stays lossless RGB with one timescale tick per frame.
   const encode = png ? ["-c:v", "png", "-pix_fmt", "rgb24", "-video_track_timescale", String(plan.fps)]
     : ["-c:v", "libx264", "-threads", "2", "-preset", "veryfast", "-crf", "19", "-pix_fmt", "yuv420p", "-bf", "0", "-video_track_timescale", "90000"];
-  ffmpeg(cwd, ["-filter_threads", "2", ...input, ...stream, "-an", "-frames:v", String(frames), ...encode, segment]);
+  ffmpeg(cwd, ["-filter_threads", "2", ...input, ...stream, "-an", "-frames:v", String(frames), ...encode, segment], frames);
   return segment;
 }
 
@@ -403,7 +429,7 @@ export function renderFFmpeg({ plan, copy, assetsDir, output, scale = 1, showTex
         "-map", "0:v:0", "-map", "[audio]", "-c:a", "aac", "-b:a", "192k");
     }
     const result = join(cwd, `result.${png ? "mov" : "mp4"}`);
-    ffmpeg(cwd, [...args, "-c:v", "copy", ...(png ? ["-video_track_timescale", String(plan.fps)] : []), "-movflags", "+faststart", result]);
+    ffmpeg(cwd, [...args, "-c:v", "copy", ...(png ? ["-video_track_timescale", String(plan.fps)] : []), "-movflags", "+faststart", result], renderedFrames);
     if (requested || plan.requirements?.output || plan.narrationSync) {
       verifyMp4Profile(result, profile, {audioSeconds: plan.narrationSync ? duration : undefined});
     }

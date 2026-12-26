@@ -52,7 +52,7 @@ export function inspectPngHeader(file, assetLabel) {
   return {width, height, colorType, rgba: colorType === 6};
 }
 
-function verifyPinnedSequence({verification, sequence, entries, requiredFrames, root, slug, label}) {
+function verifyPinnedSequence({verification, sequence, entries, requiredFrames, fps, root, slug, label}) {
   const fail = (code, message, details = {}) => new PlanError(code, `${label} verification public/${slug}/${verification.path}: ${message}`,
     {verification: verification.path, sequence, ...details});
   const verFile = resolveInside(root, verification.path, slug, false);
@@ -91,6 +91,12 @@ function verifyPinnedSequence({verification, sequence, entries, requiredFrames, 
   } catch {
     throw fail("INVALID_VERIFICATION", "bundle/render-result.json is not valid UTF-8 JSON");
   }
+  // Each PNG fills one plan frame, so another rate would change the playback speed.
+  const sequenceFps = receipt?.output?.timing?.fps;
+  if (sequenceFps !== `${fps}/1`) {
+    throw fail("SEQUENCE_FPS_MISMATCH", `the sequence is ${sequenceFps} fps but the plan is ${fps} fps. Render the sequence again at ${fps}/1 fps`,
+      {expected: `${fps}/1`, actual: sequenceFps ?? null});
+  }
   const listed = receipt?.output?.frames;
   if (!Array.isArray(listed) || listed.length < requiredFrames) {
     throw fail("INCOMPLETE_SEQUENCE", `receipt lists ${listed?.length ?? 0} frame(s), needs at least ${requiredFrames}`);
@@ -114,7 +120,7 @@ function verifyPinnedSequence({verification, sequence, entries, requiredFrames, 
 
 // Validates and resolves a PNG sequence directory (plain or pinned via receive-motion verification.json).
 export function loadSequenceAsset(spec, assetsDir, slug) {
-  const {sequence, verification, requiredFrames, isOverlay = false, opacity = 1, label = sequence} = spec;
+  const {sequence, verification, requiredFrames, fps, isOverlay = false, opacity = 1, label = sequence} = spec;
   const root = realpathSync(assetsDir);
   const dir = resolveInside(root, sequence, slug, true);
   const pngNames = readdirSync(dir).filter(name => /\.png$/i.test(name));
@@ -169,7 +175,7 @@ export function loadSequenceAsset(spec, assetsDir, slug) {
   }
 
   const pinnedInputs = verification
-    ? verifyPinnedSequence({verification, sequence, entries: used, requiredFrames, root, slug, label})
+    ? verifyPinnedSequence({verification, sequence, entries: used, requiredFrames, fps, root, slug, label})
     : [];
 
   return {
@@ -195,6 +201,7 @@ export function planSequences(plan) {
         sequence: scene.sequence,
         verification: scene.verification,
         requiredFrames: scene.frames,
+        fps: plan.fps,
         isOverlay: false,
         opacity: 1,
       });
@@ -213,6 +220,7 @@ export function planSequences(plan) {
         startFrame,
         endFrame,
         requiredFrames: endFrame - startFrame,
+        fps: plan.fps,
         isOverlay: true,
         opacity: layer.opacity ?? 1,
       });
