@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative, sep } from "node:path";
 import test from "node:test";
@@ -145,7 +145,7 @@ test(
   },
 );
 
-test("HyperFrames records hand edits and never delivers them", {
+test("HyperFrames refuses undecodable media, records hand edits and never delivers them", {
   skip: process.env.STUDIO_VERIFY_HYPERFRAMES_E2E !== "1", timeout: 300_000,
 }, t => {
   const cwd = mkdtempSync(join(tmpdir(), "studio-hf-edits-"));
@@ -174,4 +174,13 @@ test("HyperFrames records hand edits and never delivers them", {
   const delivered = run("deliver", "edit-01", "--target", "render-result", "--engine", "hyperframes");
   assert.notEqual(delivered.status, 0);
   assert.match(delivered.stderr, /edited by hand/);
+
+  make("bad-01");
+  const file = join(cwd, "private/bad-01/video.json");
+  const plan = JSON.parse(readFileSync(file, "utf8"));
+  Object.assign(plan.scenes[0], {kind: "image", image: "broken.png"});
+  writeFileSync(file, JSON.stringify(plan));
+  writeFileSync(join(cwd, "public/bad-01/broken.png"), "not a picture");
+  assert.notEqual(run("render", "bad-01").status, 0);
+  assert.equal(existsSync(join(cwd, "out/bad-01/hyperframes.mp4")), false);
 });

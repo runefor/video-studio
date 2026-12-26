@@ -382,7 +382,9 @@ export async function renderHyperframes({plan, copy, assetsDir, output, preview 
       await rm(staging, {recursive: true, force: true});
     }
   }
-  runHyperframes(["render", dir, "--fps", String(plan.fps), "--output", resolve(output), ...engineArgs]);
+  // Fail on media Chrome cannot load. The default publishes a blank frame with exit code 0.
+  runHyperframes(["render", dir, "--fps", String(plan.fps), "--output", resolve(output),
+    ...(engineArgs.includes("--best-effort") ? [] : ["--no-best-effort"]), ...engineArgs]);
   return {editedFiles};
 }
 

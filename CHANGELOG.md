@@ -28,6 +28,7 @@ Changes promoted from `develop` to `main`. Each entry links the issue that holds
 - FFmpeg MP4 exports use one color encoding (BT.709, limited range) for cards, PNG, JPEG and video scenes. A plan that opens on a JPEG and has narration or a declared output profile no longer fails. HDR and wide-gamut clips keep their own colors and tags.
 - FFmpeg renders stop with `MISSING_GLYPH` when the font lacks a character, instead of drawing a crossed box.
 - A file saved while a render runs is now reported as `STALE_INPUT` by `verify`.
+- HyperFrames renders fail when Chrome cannot load an image or video, instead of publishing a blank frame. Pass `--best-effort` to allow it.
 - A generated HyperFrames project edited by hand is listed in the reproduction record, and `deliver` refuses it with `SNAPSHOT_EDITED`.
 
 ### Migration
