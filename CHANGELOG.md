@@ -38,6 +38,7 @@ Changes promoted from `develop` to `main`. Each entry links the issue that holds
 - `edit` and `undo` work on narrated projects. They say when `narrate` has to run again, and rendering still stops with `STALE_NARRATION` until then.
 - `render <slug>` with an unknown option no longer deletes the record of the finished render.
 - `make --technique` with `--media` renders directly, because choosing an A/B variant replaced the requested technique. `--technique` with `--choices` is refused.
+- `review` checks the length, reading time and position of captions.
 
 ### Migration
 

@@ -97,9 +97,12 @@ test("single JPEG and PNG inputs finish promptly with literal filenames", {skip:
   assert.equal(Number(probe.stdout), 14);
 });
 
-test("words stay above the captions", () => {
+test("mobile review checks captions, and words stay above them", () => {
   const scene = {id: "scene-1", kind: "card", frames: 100, title: "t", body: "b", captions: [{key: "c", startFrame: 25, endFrame: 35}]};
   const copy = {t: "제목", b: "본문 문장입니다 ".repeat(6).trim(), c: "자막 문장입니다 ".repeat(14).trim()};
+  const {issues} = reviewMobile({plan: {...base, schemaVersion: 1, seed: 0, slug: "video-01", scenes: [scene]}, copy, assetsDir: "."});
+  for (const code of ["reading-speed", "long-caption"]) assert(issues.some(issue => issue.code === code && issue.time === 1), code);
+  assert.equal(issues.filter(issue => issue.code === "unsafe-text" && issue.scene === undefined).length, 1);
   for (const [w, h] of [[1080, 1920], [1920, 1080], [1080, 1080]]) {
     const last = sceneTextLayout(scene, copy, "cinema", w, h).at(-1);
     assert(last.y + last.height < captionTop(scene, copy, w, h), `${w}x${h}`);
