@@ -112,8 +112,13 @@ export function probeOutput(file, {loudness} = {}) {
 
 const hashInput = ({role, file}) => ({role, path: portablePath(file), sha256: sha256File(file)});
 
+// Hash before rendering: a file saved while the render runs must show up as stale, not as this output's input.
+// The renderer explains a missing file better than a failed hash would.
+export const hashProjectInputs = (project, plan) => projectInputs(project, plan)
+  .map(({role, file}) => ({role, path: portablePath(file), sha256: hashOrNull(file)}));
+
 // toolNames defaults to the engine adapter's tools; extraTools adds identities such as the sound kit.
-export function writeRecord({output, command, project, plan, engine, stage, extraInputs = [], toolNames, extraTools = {}, loudness}) {
+export function writeRecord({output, command, project, plan, engine, stage, inputs = hashProjectInputs(project, plan), extraInputs = [], toolNames, extraTools = {}, loudness}) {
   const metadata = validatePlan(plan);
   const capabilities = requireRenderCapabilities(plan, engine, metadata);
   const tools = {node: process.version};
@@ -125,7 +130,7 @@ export function writeRecord({output, command, project, plan, engine, stage, extr
     stage, project: project.slug, engine, backend: capabilities.backend,
     seed: plan.schemaVersion === planVersion ? plan.seed : 0,
     command: ["studio", ...command],
-    inputs: [...projectInputs(project, plan), ...extraInputs].map(hashInput),
+    inputs: [...inputs, ...extraInputs.map(hashInput)],
     tools: {...tools, ...extraTools},
     output: {path: portablePath(output), sha256: sha256File(output), bytes: statSync(output).size, ...probeOutput(output, {loudness})},
   };

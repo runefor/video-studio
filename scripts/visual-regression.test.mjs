@@ -159,3 +159,34 @@ test("short and corrupted FFmpeg outputs fail the export check", {skip: !haveFFm
   await writeFile(corrupt, damaged);
   assert.throws(() => verifyVideoExport(corrupt, metadata), {code: "INCOMPLETE_RENDER"});
 });
+
+test("one source colour stays the same across PNG, JPEG and video scenes", {skip: !haveFFmpeg, timeout: 60_000}, async t => {
+  const {dir, render} = await workspace(t);
+  const make = (file, ...args) => {
+    const made = spawnSync("ffmpeg", ["-v", "error", "-f", "lavfi", "-i", "color=c=0xE03020:s=1280x720:r=25:d=0.4", ...args, join(dir, file)], {encoding: "utf8"});
+    assert.equal(made.status, 0, made.stderr);
+  };
+  make("a.jpg", "-frames:v", "1", "-q:v", "2");
+  make("b.png", "-frames:v", "1");
+  const bt709 = "scale=out_color_matrix=bt709:out_range=tv,format=yuv420p";
+  make("tagged.mp4", "-vf", `${bt709},setparams=colorspace=bt709:color_primaries=bt709:color_trc=bt709`, "-c:v", "libx264");
+  make("untagged.mp4", "-vf", `${bt709},setparams=colorspace=unknown`, "-c:v", "libx264");
+  const scenes = [["image", "a.jpg"], ["image", "b.png"], ["video", "tagged.mp4"], ["video", "untagged.mp4"]]
+    .map(([kind, file], i) => ({id: `scene-${i + 1}`, kind, [kind]: file, frames: 4}));
+  // A JPEG first scene used to make the whole file full range and fail the declared profile.
+  const plan = fixture(25, 16, {scenes, requirements: {output: {kind: "studio-mp4", pixelFormat: "yuv420p"}}});
+  render(plan, "colour.mp4", {scale: 128 / 1080});
+  const raw = spawnSync("ffmpeg", ["-v", "error", "-i", join(dir, "colour.mp4"), "-vf", "crop=2:2:64:64", "-f", "rawvideo", "-pix_fmt", "yuv420p", "pipe:1"]).stdout;
+  const colours = [0, 4, 8, 12].map(frame => [...raw.subarray(frame * 6 + 3, frame * 6 + 6)]);
+  // BT.709 limited-range values of #E03020.
+  for (const [i, colour] of colours.entries()) {
+    [0x58, 0x67, 0xcd].forEach((value, channel) => assert.ok(Math.abs(colour[channel] - value) <= 2, `scene ${i + 1}: ${colour}`));
+  }
+});
+
+test("copy the font cannot draw stops the render and names the characters", {skip: !haveFFmpeg}, async t => {
+  const {render} = await workspace(t);
+  const plan = fixture(25, 2, {scenes: [{id: "scene-1", kind: "card", frames: 2, title: "s1"}]});
+  assert.throws(() => render(plan, "glyph.mp4", {copy: {s1: "가격 😀　안내"}, showText: true}),
+    error => error.code === "MISSING_GLYPH" && error.details.characters.join() === "😀");
+});

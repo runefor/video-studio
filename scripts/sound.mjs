@@ -9,7 +9,7 @@ import { PlanError } from "../src/prompt/scene-schema.mjs";
 import { resolveLocalAsset } from "./local-assets.mjs";
 import { loadProject } from "./projects.mjs";
 import { projectEngine, verifyMp4Profile, verifyVideoExport } from "./render-preflight.mjs";
-import { checkLoudness, measureLoudness, portablePath, recordFile, soundKitIdentity, verifyRecord, writeRecord } from "./render-record.mjs";
+import { checkLoudness, hashProjectInputs, measureLoudness, portablePath, recordFile, soundKitIdentity, verifyRecord, writeRecord } from "./render-record.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const skill = join(root, ".agents", "skills", "sound-effects");
@@ -48,6 +48,7 @@ export function soundProject(project, options = {}) {
   if (base.status !== "verified") {
     throw new PlanError("STALE_RENDER", `Run studio render ${slug} --engine ${engine} first; its record is ${base.errors.map(error => error.code).join(", ")}.`);
   }
+  const inputs = hashProjectInputs(project, plan);
   const music = options.music ?? plan.music;
   if (music && !options["music-license"]) {
     throw new PlanError("UNKNOWN_LICENSE", `The music track ${music} has no confirmed licence. Check its source, then pass --music-source "<track, artist, link>" and --music-license "<licence>".`);
@@ -93,7 +94,7 @@ export function soundProject(project, options = {}) {
     if (existsSync(folder)) renameSync(folder, previous);
     renameSync(stage, folder);
     rmSync(previous, {recursive: true, force: true});
-    const record = writeRecord({output: target, project, plan, engine, stage: "sound", loudness, command,
+    const record = writeRecord({output: target, project, plan, engine, stage: "sound", loudness, command, inputs,
       extraInputs: [{role: "render", file: video},
         ...(options.music ? [{role: "asset", file: join("public", slug, options.music)}] : []),
         ...(swaps ? [{role: "swaps", file: swaps}] : []),

@@ -23,10 +23,18 @@ Changes promoted from `develop` to `main`. Each entry links the issue that holds
 
 - A receipt-verified PNG sequence whose frame rate differs from the plan now stops with `SEQUENCE_FPS_MISMATCH` instead of playing at the wrong speed.
 - MTS, M2TS, TS and AVI clips with B-frames no longer stall the FFmpeg render when a scene needs the whole clip. A stalled FFmpeg process now ends in an error.
-- `repair` no longer extends scenes of a project with a `voiceover`, which moved captions and cuts away from the recording.
+- `repair` no longer extends scenes of a project with a `voiceover`, which moved captions and cuts away from the recording. It also leaves a video scene alone when the clip is too short to fill the longer scene without looping.
+- `make` keeps numbers that belong to the copy, such as "10초 만에", "5분 거리" and "1:1 상담", and reads the video length and shape from the words that describe the video. It prints the length, format and scene count it understood.
+- FFmpeg MP4 exports use one color encoding (BT.709, limited range) for cards, PNG, JPEG and video scenes. A plan that opens on a JPEG and has narration or a declared output profile no longer fails. HDR and wide-gamut clips keep their own colors and tags.
+- FFmpeg renders stop with `MISSING_GLYPH` when the font lacks a character, instead of drawing a crossed box.
+- A file saved while a render runs is now reported as `STALE_INPUT` by `verify`.
+- HyperFrames renders fail when Chrome cannot load an image or video, instead of publishing a blank frame. Pass `--best-effort` to allow it.
+- A generated HyperFrames project edited by hand is listed in the reproduction record, and `deliver` refuses it with `SNAPSHOT_EDITED`.
+- Git ignores documents, subtitles and more camera formats, the privacy check refuses them, and `npm run verify` runs that check first.
 
 ### Migration
 
+- The npm Noto fonts lack characters such as ₩, →, ★, ① and Hanja. Copy that uses them now needs `VIDEO_STUDIO_FONT`, for example `/System/Library/Fonts/AppleSDGothicNeo.ttc` on macOS.
 - Plans that already place a verified sequence at another frame rate no longer render. Render the sequence again at the plan's rate, then receive and place it. If several scenes are affected, first delete the `verification` field of each one in `private/<slug>/video.json`, because `place-sequence` and `undo` stop while another scene is still mismatched. Placing the new bundles pins them again.
 - Plans without `schemaVersion` keep rendering. Run `npm run studio -- migrate <slug>` before using `apply`, layers or effects, and `undo <slug>` to revert.
 - Stale-preview detection now also covers the FFmpeg build, the renderer code and `VIDEO_STUDIO_FONT`. Run `compare` again after upgrading FFmpeg or Studio.
