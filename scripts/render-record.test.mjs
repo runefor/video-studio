@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
-import {spawnSync} from "node:child_process";
-import {appendFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from "node:fs";
+import {spawn, spawnSync} from "node:child_process";
+import {once} from "node:events";
+import {appendFileSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync} from "node:fs";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
 import test from "node:test";
@@ -92,4 +93,23 @@ test("render writes a portable record that verify accepts and that detects stale
 
   rmSync(recordPath);
   assert.deepEqual(verify().codes, ["MISSING_RECORD"]);
+});
+
+test("a file saved while the render runs leaves the output stale, not verified", {skip: !haveFFmpeg}, async t => {
+  const cwd = mkdtempSync(join(tmpdir(), "video studio record-"));
+  t.after(() => rmSync(cwd, {recursive: true, force: true}));
+  const run = (...args) => spawnSync(process.execPath, [studio, ...args], {cwd, encoding: "utf8"});
+  assert.equal(run("make", "문구: 이전 문구", "--slug", "rec-02", "--seconds", "4", "--fps", "25", "--draft").status, 0);
+  const copy = join(cwd, "public/rec-02/copy.md");
+  const render = spawn(process.execPath, [studio, "render", "rec-02"], {cwd, stdio: "ignore"});
+  const done = once(render, "exit");
+  const out = join(cwd, "out/rec-02");
+  // The renderer's scratch folder appears after the inputs are read and hashed.
+  while (render.exitCode === null && !(existsSync(out) && readdirSync(out).some(name => name.startsWith(".render-")))) {
+    await new Promise(resolve => setTimeout(resolve, 5));
+  }
+  writeFileSync(copy, readFileSync(copy, "utf8").replace("이전 문구", "새 문구"));
+  assert.equal((await done)[0], 0);
+  const [entry] = JSON.parse(run("verify", "rec-02", "--json").stdout);
+  assert.deepEqual([entry.status, entry.errors[0].code, entry.errors[0].paths], ["rejected", "STALE_INPUT", ["public/rec-02/copy.md"]]);
 });

@@ -30,7 +30,7 @@ Studio measures the staged MP4 again with FFmpeg `ebur128`. The integrated loudn
 
 ### Reproduction records
 
-The record is `out/<slug>/<engine>.record.json`, `<engine>-preview.record.json` or `<engine>-sound.record.json`, written by [render-record.mjs](../scripts/render-record.mjs) (`writeRecord`, `verifyRecord`). Its schema is `studio.render-record/1`. For receipt-bearing Motion renders, use the Studio intake command below.
+The record is `out/<slug>/<engine>.record.json`, `<engine>-preview.record.json` or `<engine>-sound.record.json`, written by [render-record.mjs](../scripts/render-record.mjs) (`writeRecord`, `verifyRecord`). Its schema is `studio.render-record/1`. Project inputs are hashed before the render starts, so a file saved during the render makes the record stale. For receipt-bearing Motion renders, use the Studio intake command below.
 
 ### Receive a Motion PNG sequence
 

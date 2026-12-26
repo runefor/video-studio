@@ -27,6 +27,7 @@ Changes promoted from `develop` to `main`. Each entry links the issue that holds
 - `make` keeps numbers that belong to the copy, such as "10초 만에", "5분 거리" and "1:1 상담", and reads the video length and shape from the words that describe the video. It prints the length, format and scene count it understood.
 - FFmpeg MP4 exports use one color encoding (BT.709, limited range) for cards, PNG, JPEG and video scenes. A plan that opens on a JPEG and has narration or a declared output profile no longer fails. HDR and wide-gamut clips keep their own colors and tags.
 - FFmpeg renders stop with `MISSING_GLYPH` when the font lacks a character, instead of drawing a crossed box.
+- A file saved while a render runs is now reported as `STALE_INPUT` by `verify`.
 
 ### Migration
 
