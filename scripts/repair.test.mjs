@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -117,4 +118,26 @@ test("repair never alters copy.md on wrapping warnings and preserves narrationSy
   assert.equal(updated.scenes[0].frames, 20);
   assert.equal(updated.scenes[2].technique, "cinematic-drift");
   assert.equal(readFileSync(copyFile, "utf8"), originalCopy);
+});
+
+test("repair extends a video scene only as far as its clip plays without looping", {
+  skip: spawnSync("ffmpeg", ["-version"]).status !== 0,
+}, t => {
+  const copy = {s1: "새로운 계절을 여는 첫 번째 이야기"};
+  const plan = {
+    schemaVersion: 1, seed: 0, slug: "video-04", engine: "ffmpeg", format: "landscape", style: "cinema", fps: 25,
+    scenes: [{id: "scene-1", kind: "video", video: "short.mp4", frames: 20, title: "s1"}],
+  };
+  const {project, file} = makeTempProject(t, {plan, copy});
+  for (const [name, seconds] of [["short", 1], ["long", 20]]) {
+    assert.equal(spawnSync("ffmpeg", ["-v", "error", "-f", "lavfi", "-i", `testsrc2=size=64x64:rate=25:duration=${seconds}`,
+      join("public", plan.slug, `${name}.mp4`)]).status, 0);
+  }
+  const extension = ({applied, skipped}) => [applied, skipped].map(list => list.filter(action => action.code === "extend-scene"));
+  const [applied, [blocked]] = extension(repairProject(project, {dryRun: true}));
+  assert.deepEqual(applied, []);
+  assert.match(blocked.reason, /배경 영상이 1\.0초.*반복/);
+  plan.scenes[0].video = "long.mp4";
+  writeFileSync(file, JSON.stringify(plan));
+  assert.equal(extension(repairProject(project, {dryRun: true}))[0].length, 1);
 });

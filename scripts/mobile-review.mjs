@@ -60,6 +60,15 @@ function extensionBlocker(plan, scene, frames, assetsDir) {
   if (plan.narrationSync) return "내레이션 동기화(narrationSync)가 활성화되어 있어 길이 연장 후 studio narrate 재실행이 필요합니다.";
   // One continuous recording cannot follow a later cut, even without generated captions.
   if (plan.voiceover) return "녹음된 음성(voiceover)이 있어 장면 길이를 늘리면 이후 음성과 자막이 어긋납니다. 문구를 줄이거나 음성과 자막 구간을 함께 조정하세요.";
+  if (scene.video) {
+    let seconds;
+    try { seconds = probeVideo(resolve(assetsDir, scene.video)).duration; } catch { /* reported as unknown below */ }
+    // Half a frame absorbs container rounding.
+    if (!(seconds + 0.5 / plan.fps >= frames / plan.fps)) {
+      const length = seconds ? `배경 영상이 ${seconds.toFixed(1)}초라` : "배경 영상 길이를 확인하지 못했습니다.";
+      return `${length} 장면을 ${(frames / plan.fps).toFixed(1)}초로 늘리면 영상이 처음부터 반복될 수 있습니다. 문구를 줄이거나 더 긴 영상을 사용하세요.`;
+    }
+  }
   // Fixed overlay windows do not grow with the scene.
   const layers = scene.layers?.filter(layer => layer.kind === "overlay" && layer.endFrame === undefined);
   if (!scene.sequence && !layers?.length) return;
