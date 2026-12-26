@@ -70,6 +70,10 @@ test("render writes a portable record that verify accepts and that detects stale
   };
   assert.deepEqual(verify(), {exit: 0, status: "verified", codes: [], errors: []});
 
+  // A mistyped option must not cost the finished render its record.
+  assert.notEqual(run("render", "rec-01", "--help").status, 0);
+  assert.equal(readFileSync(recordPath, "utf8"), text);
+
   const copy = join(cwd, "public/rec-01/copy.md");
   const original = readFileSync(copy);
   writeFileSync(copy, original.toString().replace("기록 검증", "바뀐 문구"));

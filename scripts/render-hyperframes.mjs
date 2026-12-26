@@ -3,11 +3,11 @@ import { createReadStream, readFileSync } from "node:fs";
 import { constants, copyFile, mkdir, mkdtemp, rename, rm, stat, writeFile } from "node:fs/promises";
 import { dirname, extname, join, relative, resolve } from "node:path";
 import { cameraEase, cameraPose } from "../src/prompt/camera.mjs";
-import { captionLayout } from "./render-ffmpeg-text.mjs";
+import { captionLayout, captionTop, wrap } from "./render-ffmpeg-text.mjs";
 import { validateCopy, validatePlan } from "../src/prompt/plan.mjs";
 import { hyperframesAssets, hyperframesPackage, runHyperframes, runHyperframesJob } from "./engine.mjs";
 import { checkLocalAssets } from "./local-assets.mjs";
-import { inspectTool, preflightRender, verifyMp4Profile, verifyVideoExport } from "./render-preflight.mjs";
+import { inspectTool, preflightRender, verifyMp4Profile, unverifiedPath, verifyVideoExport } from "./render-preflight.mjs";
 import { PlanError } from "../src/prompt/scene-schema.mjs";
 import { renderTiers } from "../src/prompt/render-contract.mjs";
 import { heroModels, motionHeroBackend } from "../src/prompt/hero-models.mjs";
@@ -113,7 +113,7 @@ function documentFor({plan, copy, files, sequenceMap, metadata, quality, useMoti
     const timing = `class="clip" data-start="${start}" data-duration="${count / fps}"`;
     const path = video ?? image;
     const src = path ? `src="assets/${files.get(path).name}"` : "";
-    let media = video ? `<video id="video-${i}" ${timing} data-track-index="0" ${src} muted playsinline></video>` :
+    let media = video ? `<video id="video-${i}" ${timing} data-track-index="0" ${src} muted playsinline loop></video>` :
       image ? `<img id="image-${i}" ${timing} data-track-index="0" ${src} alt="">` : "";
     if (sequence) {
       const seqInfo = sequenceMap.get(`background:${i}:${sceneId ?? `Scene ${i + 1}`}`);
@@ -131,8 +131,16 @@ function documentFor({plan, copy, files, sequenceMap, metadata, quality, useMoti
       const to = { ...cameraPose(technique, count > 1 ? 1 : 0), duration: (count - 1) / fps, ease: cameraEase(technique) };
       cameraTweens.push(`timeline.fromTo("#${id}", ${JSON.stringify(from)}, ${JSON.stringify(to)}, ${start});`);
     }
-    const titleSize = title ? Math.min(109, Math.floor((width * .78) / Math.ceil(Math.sqrt([...copy[title]].length * 1.45)))) : 0;
-    const bodySize = body ? Math.min(48, Math.floor((width * .78) / Math.ceil(Math.sqrt([...copy[body]].length * 1.6)))) : 0;
+    let titleSize = title ? Math.min(109, Math.floor((width * .78) / Math.ceil(Math.sqrt([...copy[title]].length * 1.45)))) : 0;
+    let bodySize = body ? Math.min(48, Math.floor((width * .78) / Math.ceil(Math.sqrt([...copy[body]].length * 1.6)))) : 0;
+    // Keep the words above the captions and below the top edge.
+    const wordsBottom = Math.max(height * .12, height - captionTop(plan.scenes[i], copy, width, height) + (captions?.length ? height * .03 : 0));
+    const lines = (key, size) => wrap(copy[key], width * .8 / size).length;
+    const wordsHeight = () => (title ? lines(title, titleSize) * titleSize * 1.23 : 0) + (body ? (lines(body, bodySize) * 1.45 + .75) * bodySize : 0);
+    while (wordsHeight() > height * .94 - wordsBottom && Math.max(titleSize, bodySize) > 1) {
+      titleSize = titleSize && Math.max(1, Math.floor(titleSize * .95));
+      bodySize = bodySize && Math.max(1, Math.floor(bodySize * .95));
+    }
     let canvas = "";
     if (model) {
       const id = `hero-${i}`;
@@ -171,7 +179,7 @@ function documentFor({plan, copy, files, sequenceMap, metadata, quality, useMoti
     return `${media}
 <section id="scene-${i}" ${timing} data-track-index="1" data-track-kind="graphics" data-media="${hasVisualMedia}"${sectionBg}>
   ${shape}${canvas}${overlays}
-  <div class="words">${title ? `<h1 style="font-size:${titleSize}px">${escapeText(copy[title])}</h1>` : ""}
+  <div class="words"${wordsBottom > height * .12 ? ` style="bottom:${Math.round(wordsBottom)}px"` : ""}>${title ? `<h1 style="font-size:${titleSize}px">${escapeText(copy[title])}</h1>` : ""}
   ${body ? `<p style="font-size:${bodySize}px">${escapeText(copy[body])}</p>` : ""}</div>
 </section>
 ${subtitles}`;
@@ -371,7 +379,7 @@ export async function renderHyperframes({plan, copy, assetsDir, output, preview 
       await runHyperframesJob(["render", dir, "--fps", String(plan.fps), "--output", file, "--workers", String(workers),
         "--no-best-effort", "--browser-timeout", "30", "--player-ready-timeout", "30000", "--protocol-timeout", "30000"], {timeoutMs: jobMs});
       const metadata = validatePlan(plan);
-      verifyVideoExport(file, metadata);
+      verifyVideoExport(file, metadata, {keepAs: unverifiedPath(resolve(output))});
       if (plan.narrationSync) {
         verifyMp4Profile(file, {container: "mp4", codec: "h264", pixelFormat: "yuv420p", audio: "aac"},
           {audioSeconds: metadata.durationInFrames / metadata.fps});

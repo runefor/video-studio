@@ -140,7 +140,7 @@ Measured on GitHub-hosted runners in December 2026 (wall time per job, before â†
 
 | Command | Behavior |
 | --- | --- |
-| `make <brief> [--media <folder>] [--draft]` | Creates a new local plan and copy table, leaving existing projects and source media intact. The default engine for prompts is FFmpeg. A folder produces A/B previews unless `--draft` is set. |
+| `make <brief> [--media <folder>] [--draft]` | Creates a new local plan and copy table, leaving existing projects and source media intact. The default engine for prompts is FFmpeg. A folder produces A/B previews unless `--draft` or `--technique` is set. |
 | `compare <slug>` | Produces low-resolution FFmpeg previews for the first four seconds or the full project if shorter. Both use the same content and timing. |
 | `compare <slug> --scene <n> --technique <id> [--param <name=value>]... [--from <s>] [--to <s>]` | A is the current plan and B applies only that technique to scene `n`. Both previews cover the effect window, or the whole scene for a camera move, capped at five seconds. Media, copy, timing and the audio mix at that point are identical. |
 | `choose <slug> <A|B> --id <id>` | Applies a reviewed choice and exports the full video unless `--draft` is set. If the plan (including its seed), copy, assets, FFmpeg build, renderer code or `VIDEO_STUDIO_FONT` changed, generate a new comparison. |

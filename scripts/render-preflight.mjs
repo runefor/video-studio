@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { statSync } from "node:fs";
+import { renameSync, statSync } from "node:fs";
 import { requireRenderCapabilities } from "../src/prompt/render-contract.mjs";
 import { PlanError, planVersion } from "../src/prompt/scene-schema.mjs";
 import { hyperframesAssets, hyperframesPackage, localBrowser } from "./engine.mjs";
@@ -145,12 +145,40 @@ export function verifyMp4Profile(file, profile, {audioSeconds} = {}) {
   }
 }
 
-export function verifyVideoExport(file, {width, height, fps, durationInFrames}) {
-  const result = probe("ffprobe", ["-v", "error", "-count_frames", "-select_streams", "v:0",
-    "-show_entries", "stream=codec_name,width,height,r_frame_rate,nb_read_frames", "-of", "json", file], {timeout: 30_000});
-  const video = result && JSON.parse(result).streams?.[0];
+// Only stops a stuck process: about four times the slowest decode measured, 25 ms per 1080p frame.
+export const decodeTimeout = ({width, height, frames}) => Math.round(Math.max(60_000, frames * 100 * width * height / (1920 * 1080)));
+
+export function decodeProbe(file, args, size, timeout = decodeTimeout(size)) {
+  const run = spawnSync("ffprobe", ["-v", "error", "-count_frames", ...args, "-of", "json", file],
+    {encoding: "utf8", windowsHide: true, timeout, maxBuffer: 256 << 20});
+  if (run.error?.code === "ETIMEDOUT") {
+    throw new PlanError("VERIFICATION_TIMEOUT", `Checking every frame of the video took longer than ${Math.round(timeout / 1000)} seconds. Try again when the computer is less busy.`);
+  }
+  return run.error || run.status !== 0 ? undefined : JSON.parse(run.stdout);
+}
+
+export const unverifiedPath = output => output.replace(/\.[^.]+$/, "-unverified$&");
+
+// A check that ran out of time says nothing about the video, so the finished file moves to keepAs instead of being lost.
+export function verifyVideoExport(file, {width, height, fps, durationInFrames}, {keepAs, timeout} = {}) {
+  let result;
+  try {
+    result = decodeProbe(file, ["-select_streams", "v:0",
+      "-show_entries", "stream=codec_name,width,height,r_frame_rate,nb_read_frames,time_base:frame=pts"], {width, height, frames: durationInFrames}, timeout);
+  } catch (error) {
+    if (error.code !== "VERIFICATION_TIMEOUT" || !keepAs) throw error;
+    renameSync(file, keepAs);
+    throw new PlanError(error.code, `${error.message} The unchecked video was kept at ${keepAs}`, {file: keepAs});
+  }
+  const {streams, frames} = result ?? {};
+  const video = streams?.[0];
   if (!video || video.codec_name !== "h264" || video.width !== width || video.height !== height ||
       video.r_frame_rate !== `${fps}/1` || Number(video.nb_read_frames) !== durationInFrames) {
     throw new PlanError("INCOMPLETE_RENDER", "The staged MP4 does not contain the expected decoded frames");
+  }
+  const [num, den] = video.time_base.split("/").map(Number);
+  const late = frames.findIndex(({pts}, i) => !(Math.abs(pts * num / den * fps - i) < 0.5));
+  if (late !== -1) {
+    throw new PlanError("INCOMPLETE_RENDER", `The staged MP4 shows frame ${late} at the wrong time`, {frame: late, seconds: frames[late].pts * num / den});
   }
 }

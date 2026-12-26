@@ -84,7 +84,7 @@ test("extra caption beats on a short clip always have media or supplied text", (
   assert.ok(brief.scenes.every(shot => shot.title || shot.video));
   assert.equal(runtime(check("하이라이트 만들어줘", {}, [clip("only", 1.5)]).brief), 45);
   const extended = check("3초 하이라이트 만들어줘", {}, [clip("only", 1.5)]);
-  assert.ok(extended.notes.some(note => note.includes("마지막 프레임")));
+  assert.ok(extended.notes.some(note => note.includes("마지막 클립을 반복")));
 });
 
 test("folder references and direction-only sentences stay out of the visible captions", () => {

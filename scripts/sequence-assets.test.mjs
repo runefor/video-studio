@@ -9,6 +9,7 @@ import { crc32, deflateSync } from "node:zlib";
 import { editingProfile } from "../src/prompt/render-contract.mjs";
 import { formatCopyTable } from "../src/shared/copy-table.mjs";
 import { choose, createChoices } from "./choices.mjs";
+import { deliver } from "./deliver.mjs";
 import { repairProject } from "./repair.mjs";
 import { undoPlan } from "./history.mjs";
 import { receiveMotionResult } from "./motion-result.mjs";
@@ -361,4 +362,23 @@ test("repair skips short sequences and open overlays but extends scenes with fix
     const scenes = JSON.parse(readFileSync(project.file)).scenes;
     assert.deepEqual(scenes.map(s => s.frames), [4, 4, dryRun ? 4 : result.applied[0].toFrames]);
   }
+});
+
+test("render-result delivery refuses too many input files before rendering", {skip: !hasFfmpeg}, async t => {
+  const cwd = mkdtempSync(join(tmpdir(), "studio-seq-limit-"));
+  const previous = process.cwd();
+  t.after(() => { process.chdir(previous); rmSync(cwd, {recursive: true, force: true}); });
+  const slug = "video-01", frames = 751;
+  mkdirSync(join(cwd, "private", slug), {recursive: true});
+  for (const [name, color] of [["back", [10, 20, 30]], ["over", [10, 20, 30, 128]]]) {
+    mkdirSync(join(cwd, "public", slug, name), {recursive: true});
+    const png = makeSolidPng(8, 8, color);
+    for (let i = 0; i < frames; i++) writeFileSync(join(cwd, "public", slug, name, `${String(i).padStart(4, "0")}.png`), png);
+  }
+  writeFileSync(join(cwd, "public", slug, "copy.md"), formatCopyTable({t: "제목"}));
+  const file = join(cwd, "private", slug, "video.json");
+  writeFileSync(file, JSON.stringify({schemaVersion: 1, seed: 0, slug, engine: "ffmpeg", format: "square", style: "cinema", fps: 25,
+    scenes: [{id: "scene-1", kind: "sequence", frames, sequence: "back", layers: [{id: "o", kind: "overlay", sequence: "over"}]}]}));
+  process.chdir(cwd);
+  await assert.rejects(deliver({kind: "prompt", slug, file}, {target: "render-result"}), {code: "RESOURCE_LIMIT", details: {assets: 1502, limit: 1500}});
 });

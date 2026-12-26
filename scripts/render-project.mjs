@@ -1,4 +1,4 @@
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { loadProject } from "./projects.mjs";
 import { runHyperframes } from "./engine.mjs";
@@ -25,8 +25,7 @@ export async function runProject(project, cmd, args) {
   const engine = projectEngine(inputs.plan, selected);
   const preview = cmd === "preview";
   const output = resolve("out", slug, `${engine}${preview ? "-preview" : ""}.mp4`);
-  const {hashProjectInputs, portablePath, recordFile, writeRecord} = await import("./render-record.mjs");
-  rmSync(recordFile(output), {force: true});
+  const {hashProjectInputs, portablePath, writeRecord} = await import("./render-record.mjs");
   const recordInputs = hashProjectInputs(project, inputs.plan);
   let editedFiles = [];
   if (engine === "ffmpeg") {
