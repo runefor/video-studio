@@ -10,7 +10,7 @@
     "vedit": "node scripts/vedit.mjs",
     "lint": "eslint src scripts",
     "test": "node --test scripts/*.test.mjs",
-    "verify": "npm run lint && npm test",
+    "verify": "node scripts/check-private-files.mjs && npm run lint && npm test",
     "ci:local": "node scripts/ci-local.mjs",
     "smoke:hyperframes": "node scripts/smoke-hyperframes.mjs",
     "bench": "node scripts/bench.mjs",

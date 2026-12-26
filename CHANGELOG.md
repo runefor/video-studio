@@ -30,6 +30,7 @@ Changes promoted from `develop` to `main`. Each entry links the issue that holds
 - A file saved while a render runs is now reported as `STALE_INPUT` by `verify`.
 - HyperFrames renders fail when Chrome cannot load an image or video, instead of publishing a blank frame. Pass `--best-effort` to allow it.
 - A generated HyperFrames project edited by hand is listed in the reproduction record, and `deliver` refuses it with `SNAPSHOT_EDITED`.
+- Git ignores documents, subtitles and more camera formats, the privacy check refuses them, and `npm run verify` runs that check first.
 
 ### Migration
 
