@@ -39,6 +39,7 @@ Changes promoted from `develop` to `main`. Each entry links the issue that holds
 - `render <slug>` with an unknown option no longer deletes the record of the finished render.
 - `make --technique` with `--media` renders directly, because choosing an A/B variant replaced the requested technique. `--technique` with `--choices` is refused.
 - `review` checks the length, reading time and position of captions.
+- `deliver --target render-result` stops before rendering when the plan uses more than 1500 input files.
 
 ### Migration
 

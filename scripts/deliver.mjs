@@ -433,6 +433,11 @@ export async function deliver(project, {
     const outFramesDir = join(staging, "frames");
     const rawDir = join(scratch, "raw");
     const assets = collectReferencedInputAssets(inputs.plan, inputs.assetsDir);
+    // The common receipt schema lists at most 1500 input files, and every sequence PNG is one.
+    if (assets.length > 1500) {
+      throw new PlanError("RESOURCE_LIMIT", `This plan uses ${assets.length} input files and a render-result receipt lists at most 1500. Shorten the PNG sequences or deliver the scenes separately.`,
+        { assets: assets.length, limit: 1500 });
+    }
     const copyBytes = readFileSync(join(inputs.assetsDir, "copy.md"));
     const captured = await captureCanonicalFrames({
       engine,
