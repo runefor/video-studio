@@ -33,6 +33,7 @@ Changes promoted from `develop` to `main`. Each entry links the issue that holds
 - Git ignores documents, subtitles and more camera formats, the privacy check refuses them, and `npm run verify` runs that check first.
 - `deliver --profile png-sequence-rgba/1` accepts sequences in which some frames are fully opaque.
 - Long titles and body text stay inside the frame in HyperFrames, and both engines place them above the captions.
+- A background video shorter than its scene loops in HyperFrames as it does in FFmpeg.
 
 ### Migration
 

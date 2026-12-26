@@ -299,7 +299,7 @@ test("normalizeCapturedSequence, muxPngSequenceToMov, derivation/1 and receive-m
   assert.equal(verification.observations.nonOpaquePixelsObserved, true);
 });
 
-test("HyperFrames keeps long copy inside the frame and above the captions", () => {
+test("HyperFrames keeps long copy inside the frame and above the captions, and loops a short clip", () => {
   const plan = {
     schemaVersion: 1, seed: 0, slug: "video-01", engine: "hyperframes", format: "landscape", style: "cinema", fps: 25,
     scenes: [{id: "scene-1", kind: "video", frames: 50, video: "clip.mp4", title: "t", body: "b", captions: [{key: "c", startFrame: 0, endFrame: 50}]}],
@@ -317,5 +317,6 @@ test("HyperFrames keeps long copy inside the frame and above the captions", () =
     assert(bottom + height <= 1080 * 0.94 + 1, `${bottom} + ${height}`);
     assert.equal(bottom > 1080 * 0.12, captioned);
     if (captioned) assert(1080 - bottom <= captionTop(plan.scenes[0], copy, 1920, 1080));
+    assert.match(html, /<video [^>]* loop>/);
   }
 });

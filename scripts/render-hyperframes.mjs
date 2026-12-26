@@ -113,7 +113,7 @@ function documentFor({plan, copy, files, sequenceMap, metadata, quality, useMoti
     const timing = `class="clip" data-start="${start}" data-duration="${count / fps}"`;
     const path = video ?? image;
     const src = path ? `src="assets/${files.get(path).name}"` : "";
-    let media = video ? `<video id="video-${i}" ${timing} data-track-index="0" ${src} muted playsinline></video>` :
+    let media = video ? `<video id="video-${i}" ${timing} data-track-index="0" ${src} muted playsinline loop></video>` :
       image ? `<img id="image-${i}" ${timing} data-track-index="0" ${src} alt="">` : "";
     if (sequence) {
       const seqInfo = sequenceMap.get(`background:${i}:${sceneId ?? `Scene ${i + 1}`}`);

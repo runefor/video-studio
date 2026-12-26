@@ -129,7 +129,7 @@ export function buildStoryboard(prompt, options = {}, assets = []) {
       shots.push({scene: {role: rules.shots[2][0], technique: "locked"}, cap: total, weight: 1});
     } else {
       shots.at(-1).cap = total;
-      notes.push("요청한 길이가 원본보다 깁니다. 기본 FFmpeg에서는 마지막 클립을 반복하며 다른 엔진에서는 마지막 프레임이 유지될 수 있습니다.");
+      notes.push("요청한 길이가 원본보다 깁니다. 마지막 클립을 반복합니다.");
     }
   }
   if (logo) notes.push("마지막 장면에 로고를 배치합니다.");
