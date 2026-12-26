@@ -58,7 +58,7 @@ npm run studio -- preview video-01
 npm run studio -- render video-01
 ```
 
-프롬프트 작성 단계에서 문장 길이에 비례해 장면 길이를 배분하려면 `make ... --pacing reading`을 사용합니다. 이미 만든 프로젝트의 읽기 시간 부족(`reading-speed`)이나 정적인 슬라이드쇼 배치(`static-sequence`)는 `npm run studio -- review video-01`로 점검하고, `npm run studio -- repair video-01`로 문구 수정 없이 안전한 항목만 자동 보정한 뒤 필요하면 `undo video-01`로 되돌릴 수 있습니다.
+프롬프트 작성 단계에서 문장 길이에 비례해 장면 길이를 배분하려면 `make ... --pacing reading`을 사용합니다. 이미 만든 프로젝트의 읽기 시간 부족(`reading-speed`)이나 정적인 슬라이드쇼 배치(`static-sequence`)는 `npm run studio -- review video-01`로 점검하고, `npm run studio -- repair video-01`로 문구 수정 없이 안전한 항목만 자동 보정한 뒤 필요하면 `undo video-01`로 되돌릴 수 있습니다. `voiceover`가 있으면 음성과 자막이 어긋나지 않도록 장면 길이는 자동으로 늘리지 않습니다.
 
 외부에서 렌더한 PNG 시퀀스(예: `receive-motion`으로 검증한 Motion 시퀀스나 Ink Studio 프레임 폴더)를 `public/<slug>/` 아래에 두었다면 `npm run studio -- place-sequence video-01 1 shot-01/bundle/frames`(배경) 또는 `--overlay --from 0.5 --to 2.0`(투명 RGBA 오버레이)로 장면에 바로 배치하고 `undo video-01`로 되돌릴 수 있습니다.
 

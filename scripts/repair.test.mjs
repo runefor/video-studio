@@ -66,6 +66,27 @@ test("review flags static slideshow sequences and repair resolves reading-speed 
   assert.deepEqual(JSON.parse(readFileSync(file, "utf8")), plan);
 });
 
+test("repair keeps scene lengths when a recorded voiceover carries hand-timed captions", t => {
+  const copy = {s1: "새로운 계절을 여는 첫 번째 이야기", s2: "두 번째"};
+  const plan = {
+    schemaVersion: 1, seed: 0, slug: "video-03", engine: "ffmpeg", format: "landscape", style: "cinema", fps: 25,
+    voiceover: "voice.wav",
+    scenes: [
+      {id: "scene-1", kind: "card", frames: 20, title: "s1"},
+      {id: "scene-2", kind: "card", frames: 60, title: "s2", captions: [{key: "s2", startFrame: 5, endFrame: 30}]},
+    ],
+  };
+  const {file, project} = makeTempProject(t, {plan, copy});
+  writeFileSync(join("public", plan.slug, "voice.wav"), Buffer.alloc(64));
+
+  const result = repairProject(project);
+  assert.deepEqual(result.applied, []);
+  const [blocked] = result.skipped.filter(action => action.code === "extend-scene");
+  assert.equal(blocked.scene, 1);
+  assert.match(blocked.reason, /voiceover/);
+  assert.deepEqual(JSON.parse(readFileSync(file, "utf8")), plan);
+});
+
 test("repair never alters copy.md on wrapping warnings and preserves narrationSync locks", t => {
   const copy = {
     s1: "제품 출시를 기다리는 분들과 함께한 지난 일 년의 깊은 이야기를 시작합니다",

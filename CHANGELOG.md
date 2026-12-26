@@ -19,6 +19,10 @@ Changes promoted from `develop` to `main`. Each entry links the issue that holds
 - `render`, `preview` and `sound` write a `studio.render-record/1` record next to the output, and `verify <slug>` reports `verified` or `rejected` with `STALE_INPUT`, `OUTPUT_CHANGED` or `TOOL_MISMATCH`. This is Studio's own record, not the cross-repository render-result contract ([#11](https://github.com/runefor/video-studio/issues/11)).
 - Hosted CI runs a light Ubuntu gate on pull requests and the full check on Windows, macOS and Linux once per `main` merge ([#3](https://github.com/runefor/video-studio/issues/3), [#13](https://github.com/runefor/video-studio/issues/13)).
 
+### Fixed
+
+- `repair` no longer extends scenes of a project with a `voiceover`, which moved captions and cuts away from the recording.
+
 ### Migration
 
 - Plans without `schemaVersion` keep rendering. Run `npm run studio -- migrate <slug>` before using `apply`, layers or effects, and `undo <slug>` to revert.
