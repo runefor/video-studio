@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -220,6 +220,18 @@ test("normalizeCapturedSequence, muxPngSequenceToMov, derivation/1 and receive-m
   assert.throws(() => normalizeCapturedSequence({
     rawDir: opaqueRaw, outFramesDir: join(dir, "fail-rgba"), frameCount: 1, width, height, profile: "png-sequence-rgba/1",
   }), {code: "MISSING_OVERLAY_ALPHA"});
+
+  // Chromium saves a fully opaque frame as RGB24. One such frame inside a transparent sequence becomes alpha 255.
+  const mixedRaw = join(dir, "raw-mixed");
+  mkdirSync(mixedRaw);
+  const rgb = Buffer.from(Array.from({length: width * height * 3}, (_, i) => i & 255));
+  writeFileSync(join(mixedRaw, "frame_000001.png"), readFileSync(join(rawDir, "frame_000001.png")));
+  writeFileSync(join(mixedRaw, "frame_000002.png"), encodeFilteredAncillaryPng(width, height, false, rgb));
+  const mixed = {rawDir: mixedRaw, frameCount: 2, width, height, profile: "png-sequence-rgba/1"};
+  normalizeCapturedSequence({...mixed, outFramesDir: join(dir, "mixed")});
+  const [, opaqueFrame] = readdirSync(join(dir, "mixed")).sort();
+  const opaquePixels = spawnSync("ffmpeg", ["-v", "error", "-i", join(dir, "mixed", opaqueFrame), "-pix_fmt", "rgba", "-f", "rawvideo", "-"]).stdout;
+  assert.deepEqual(opaquePixels, Buffer.from(Array.from({length: width * height * 4}, (_, i) => i % 4 === 3 ? 255 : (Math.floor(i / 4) * 3 + i % 4) & 255)));
 
   // Canonicalize 1-based raw RGBA captures into a render-result/1 bundle + packet-copied RGBA MOV:
   const bundleDir = join(dir, "rgba-bundle");
