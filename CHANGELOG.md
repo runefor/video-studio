@@ -36,6 +36,7 @@ Changes promoted from `develop` to `main`. Each entry links the issue that holds
 - A background video shorter than its scene loops in HyperFrames as it does in FFmpeg.
 - The final frame check allows more time for long videos and reports `VERIFICATION_TIMEOUT` instead of `INCOMPLETE_RENDER` when it runs out, keeping the video as `<engine>-unverified.mp4`. It also rejects a video whose frames are shown at the wrong time.
 - `edit` and `undo` work on narrated projects. They say when `narrate` has to run again, and rendering still stops with `STALE_NARRATION` until then.
+- `render <slug>` with an unknown option no longer deletes the record of the finished render.
 
 ### Migration
 
