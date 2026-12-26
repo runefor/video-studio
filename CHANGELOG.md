@@ -21,11 +21,13 @@ Changes promoted from `develop` to `main`. Each entry links the issue that holds
 
 ### Fixed
 
+- A receipt-verified PNG sequence whose frame rate differs from the plan now stops with `SEQUENCE_FPS_MISMATCH` instead of playing at the wrong speed.
 - MTS, M2TS, TS and AVI clips with B-frames no longer stall the FFmpeg render when a scene needs the whole clip. A stalled FFmpeg process now ends in an error.
 - `repair` no longer extends scenes of a project with a `voiceover`, which moved captions and cuts away from the recording.
 
 ### Migration
 
+- Plans that already place a verified sequence at another frame rate no longer render. Render the sequence again at the plan's rate, then receive and place it. If several scenes are affected, first delete the `verification` field of each one in `private/<slug>/video.json`, because `place-sequence` and `undo` stop while another scene is still mismatched. Placing the new bundles pins them again.
 - Plans without `schemaVersion` keep rendering. Run `npm run studio -- migrate <slug>` before using `apply`, layers or effects, and `undo <slug>` to revert.
 - Stale-preview detection now also covers the FFmpeg build, the renderer code and `VIDEO_STUDIO_FONT`. Run `compare` again after upgrading FFmpeg or Studio.
 - Hero3D GLBs must contain triangle primitives with `POSITION` and `NORMAL`. Unused `TEXCOORD_n` sets are accepted. Models with `TANGENT`, `COLOR_n`, skins, morph targets or textures now fail with `UNSUPPORTED_MODEL` instead of rendering differently. Prerender those assets to an image or video scene.

@@ -249,6 +249,7 @@ function sceneVideo({ cwd, scene, plan, copy, assetsDir, w, h, index, fonts, sho
       sequence: scene.sequence,
       verification: scene.verification,
       requiredFrames: scene.frames,
+      fps: plan.fps,
       label: `${scene.id ?? `Scene ${index + 1}`} background`,
     }, assetsDir, plan.slug);
     const pattern = stageSequenceFrames(cwd, `seq-bg-${index}`, seq.frames);
@@ -298,6 +299,7 @@ function sceneVideo({ cwd, scene, plan, copy, assetsDir, w, h, index, fonts, sho
           sequence: layer.sequence,
           verification: layer.verification,
           requiredFrames: end - start,
+          fps: plan.fps,
           isOverlay: true,
           opacity,
           label: `Overlay ${layer.id}`,

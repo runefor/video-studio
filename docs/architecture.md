@@ -48,7 +48,7 @@ npm run studio -- place-sequence video-01 1 shot-01/bundle/frames
 npm run studio -- place-sequence video-01 1 hud-01/bundle/frames --overlay --from 0.4 --to 2.0
 ```
 
-When placing a `.../bundle/frames` directory that has a sibling `verification.json`, Studio pins its SHA-256 automatically (`verification: {path, sha256}`) and re-verifies every frame against `bundle/render-result.json` before preflight and rendering. Both FFmpeg (composited in full-chroma 8-bit planar RGB via `format=gbrp`, including lossless `editingProfile` PNG MOV hand-off) and HyperFrames render `sequence` backgrounds and `overlay` layers, and `studio.render-record/1` hashes every used PNG frame and receipt.
+When placing a `.../bundle/frames` directory that has a sibling `verification.json`, Studio pins its SHA-256 automatically (`verification: {path, sha256}`) and re-verifies every frame against `bundle/render-result.json` before preflight and rendering. Each PNG fills one plan frame, so a pinned sequence must have the plan's frame rate. Placement and rendering stop with `SEQUENCE_FPS_MISMATCH` otherwise. An unpinned folder has no recorded rate and always plays one PNG per plan frame. Both FFmpeg (composited in full-chroma 8-bit planar RGB via `format=gbrp`, including lossless `editingProfile` PNG MOV hand-off) and HyperFrames render `sequence` backgrounds and `overlay` layers, and `studio.render-record/1` hashes every used PNG frame and receipt.
 
 Use a new output directory under a Studio-controlled local parent. A failed inspection exits nonzero before publication; an existing destination is preserved. If the process is forcibly stopped while publishing, check that no other receiver is active before removing a stale `.motion-intake-publish.lock` in the output parent.
 

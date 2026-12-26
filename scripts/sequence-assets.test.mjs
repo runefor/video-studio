@@ -57,7 +57,7 @@ function makeSolidPng(width, height, [r, g, b, a]) {
   ]);
 }
 
-function makeMotionSource(dir, colors, {rgba = false, width = 16, height = 16, fps = "25/1"} = {}) {
+function makeMotionSource(dir, colors, {rgba = false, width = 16, height = 16, fps = 25} = {}) {
   mkdirSync(join(dir, "frames"), {recursive: true});
   const profile = rgba ? "png-sequence-rgba/1" : "png-sequence-rgb/1";
   const frames = colors.map((color, index) => {
@@ -85,7 +85,7 @@ function makeMotionSource(dir, colors, {rgba = false, width = 16, height = 16, f
         color: {matrix: "gbr", range: "full", primaries: "unspecified", transfer: "unspecified"},
         audio: {mode: "none", streams: 0},
       },
-      timing: {fps, timeBase: "1/25", frameCount: frames.length, durationTicks: String(frames.length)},
+      timing: {fps: `${fps}/1`, timeBase: `1/${fps}`, frameCount: frames.length, durationTicks: String(frames.length)},
       frames,
     },
   };
@@ -135,6 +135,7 @@ test("receive-motion -> place-sequence pins verification/1, catches tampering an
     sequence: updated.scenes[0].sequence,
     verification: updated.scenes[0].verification,
     requiredFrames: 3,
+    fps: 25,
   }, join(cwd, "public", slug), slug), {code: "FRAME_INTEGRITY_MISMATCH"});
   writeFileSync(frame1, cleanBytes);
 
@@ -263,6 +264,35 @@ function sequenceFixture(t, scenes) {
 
 const background = {id: "scene-1", kind: "sequence", sequence: "blue", frames: 4};
 const red = {id: "red-layer", kind: "overlay", sequence: "red"};
+
+test("a verified sequence at another frame rate is refused at placement, render and repair", async t => {
+  const card = {id: "scene-1", kind: "card", frames: 4, title: "s1"};
+  const {project, plan, assetsDir, cwd} = sequenceFixture(t, [card]);
+  const place = (source, options) => placeSequence(project, 1, `${source}/bundle/frames`, options);
+  for (const [name, fps] of [["fast", 60], ["match", 25]]) {
+    const source = join(cwd, `motion-${name}`);
+    makeMotionSource(source, Array(150).fill([255, 0, 0, 200]), {rgba: true, fps});
+    await receiveMotionResult(source, join(assetsDir, name));
+  }
+
+  for (const options of [{}, {overlay: true}]) {
+    assert.throws(() => place("fast", options),
+      {code: "SEQUENCE_FPS_MISMATCH", message: /60\/1 fps but the plan is 25 fps/});
+  }
+  assert.deepEqual(JSON.parse(readFileSync(project.file)), plan);
+
+  // A plan saved before this check, or edited by hand, fails before rendering.
+  const verification = {path: "fast/verification.json", ...blob(readFileSync(join(assetsDir, "fast/verification.json")))};
+  delete verification.bytes;
+  const saved = {...plan, scenes: [{id: "scene-1", kind: "sequence", sequence: "fast/bundle/frames", verification, frames: 4}]};
+  assert.throws(() => renderFFmpeg({plan: saved, copy: {}, assetsDir, output: join(cwd, "out.mp4")}), {code: "SEQUENCE_FPS_MISMATCH"});
+
+  place("match");
+  place("match", {overlay: true, from: "0", to: "0.16"});
+  // Repair checks the longer scene against the same plan rate.
+  const {applied} = repairProject(project, {dryRun: true});
+  assert.deepEqual(applied.map(action => action.code), ["extend-scene"]);
+});
 
 test("sequence previews remain selectable until a source frame changes", {skip: !hasFfmpeg}, async t => {
   const {project, assetsDir} = sequenceFixture(t, [{...background, layers: [red]}]);

@@ -64,7 +64,7 @@ function extensionBlocker(plan, scene, frames, assetsDir) {
   const layers = scene.layers?.filter(layer => layer.kind === "overlay" && layer.endFrame === undefined);
   if (!scene.sequence && !layers?.length) return;
   try {
-    collectSequenceAssets({slug: plan.slug, scenes: [{...scene, frames, layers}]}, assetsDir);
+    collectSequenceAssets({slug: plan.slug, fps: plan.fps, scenes: [{...scene, frames, layers}]}, assetsDir);
   } catch (error) {
     if (!(error instanceof PlanError)) throw error;
     return `장면을 ${frames}프레임으로 늘리려면 PNG 시퀀스를 확인하세요. ${error.message}`;
