@@ -1,12 +1,14 @@
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { constants, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { dirname, join, resolve } from "node:path";
 
 import { cameraEase, cameraPose } from "../src/prompt/camera.mjs";
 import { effectSeed, random, scanSpacing } from "../src/effects/cinematic.mjs";
 import { effectParameters } from "../src/prompt/techniques.mjs";
 import { validateCopy, validatePlan } from "../src/prompt/plan.mjs";
+import { PlanError } from "../src/prompt/scene-schema.mjs";
 import { checkLocalAssets } from "./local-assets.mjs";
 import { preflightRender, verifyMp4Profile, verifyVideoExport } from "./render-preflight.mjs";
 import { captionLayout, sceneTextLayout, textStyles } from "./render-ffmpeg-text.mjs";
@@ -220,6 +222,42 @@ function effectFilter(effect, i, plan, sceneFrames, w, h) {
   }
 }
 
+// drawtext has no fallback font and draws a crossed box for a character its font lacks.
+function checkGlyphs(cwd, plan, copy, fonts) {
+  const missing = new Set();
+  const lookups = new Map();
+  const check = (font, text) => {
+    if (!text || !font.startsWith("fontfile=")) return;
+    if (!lookups.has(font)) lookups.set(font, glyphLookup(join(cwd, font.slice(9))));
+    const has = lookups.get(font);
+    // Line wrapping turns every space into a plain one. HarfBuzz composes decomposed Hangul and drops invisible joiners.
+    for (const character of has ? text.normalize("NFC") : "") {
+      if (!/[\s\p{Cc}\p{Default_Ignorable_Code_Point}]/u.test(character) && !has(character)) missing.add(character);
+    }
+  };
+  for (const scene of plan.scenes) {
+    check(textStyles[plan.style].serif ? fonts.serif : fonts.sans, copy[scene.title]);
+    for (const key of [scene.body, ...(scene.captions ?? []).map(cue => cue.key)]) check(fonts.sans, copy[key]);
+  }
+  if (missing.size) {
+    const characters = [...missing];
+    throw new PlanError("MISSING_GLYPH", `The font cannot draw ${characters.join(" ")}. Set VIDEO_STUDIO_FONT to a font file that has these characters, or change them in copy.md.`,
+      {characters});
+  }
+}
+
+// Undefined when the font cannot be read, for example a .ttc collection or a checkout without npm packages.
+function glyphLookup(file) {
+  try {
+    const {parse} = createRequire(import.meta.url)("opentype.js");
+    const data = readFileSync(file);
+    const font = parse(data.buffer.slice(data.byteOffset, data.byteOffset + data.length));
+    return character => font.charToGlyphIndex(character) > 0;
+  } catch {
+    return undefined;
+  }
+}
+
 function probeClip(file) {
   const {stdout} = spawnSync("ffprobe", ["-v", "error", "-protocol_whitelist", "file,pipe", "-select_streams", "v:0", "-show_entries",
     "format=format_name:stream=width,height,pix_fmt,color_space,color_transfer,color_primaries", "-of", "json", file], {encoding: "utf8", timeout: 30_000});
@@ -410,6 +448,7 @@ export function renderFFmpeg({ plan, copy, assetsDir, output, scale = 1, showTex
   try {
     const needsFonts = showText && plan.scenes.some(scene => scene.title || scene.body || scene.captions?.length);
     const fonts = needsFonts ? { serif: stageFont(cwd, "serif"), sans: stageFont(cwd, "sans") } : null;
+    if (fonts) checkGlyphs(cwd, plan, copy, fonts);
     const entries = [];
     let remaining = renderedFrames, skip = startFrame;
     for (const [i, scene] of plan.scenes.entries()) {

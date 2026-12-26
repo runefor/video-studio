@@ -183,3 +183,10 @@ test("one source colour stays the same across PNG, JPEG and video scenes", {skip
     [0x58, 0x67, 0xcd].forEach((value, channel) => assert.ok(Math.abs(colour[channel] - value) <= 2, `scene ${i + 1}: ${colour}`));
   }
 });
+
+test("copy the font cannot draw stops the render and names the characters", {skip: !haveFFmpeg}, async t => {
+  const {render} = await workspace(t);
+  const plan = fixture(25, 2, {scenes: [{id: "scene-1", kind: "card", frames: 2, title: "s1"}]});
+  assert.throws(() => render(plan, "glyph.mp4", {copy: {s1: "가격 😀　안내"}, showText: true}),
+    error => error.code === "MISSING_GLYPH" && error.details.characters.join() === "😀");
+});

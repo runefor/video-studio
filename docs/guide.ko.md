@@ -2,7 +2,7 @@
 
 ## 첫 영상 만들기
 
-Node.js 22 이상, `ffmpeg`, `ffprobe`를 설치합니다. FFmpeg 빌드에는 `drawtext`, `perspective`, `libx264`, AAC가 필요합니다. 한글 글꼴을 설치하거나 `VIDEO_STUDIO_FONT`에 로컬 글꼴 파일의 절대 경로를 지정합니다.
+Node.js 22 이상, `ffmpeg`, `ffprobe`를 설치합니다. FFmpeg 빌드에는 `drawtext`, `perspective`, `libx264`, AAC가 필요합니다. 한글 글꼴을 설치하거나 `VIDEO_STUDIO_FONT`에 로컬 글꼴 파일의 절대 경로를 지정합니다. npm으로 설치되는 기본 글꼴에는 ₩, →, ★, ①, 한자, 이모지가 없습니다. 이런 글자를 쓰면 `MISSING_GLYPH`로 중단하니, 그 글자가 있는 글꼴을 지정하세요(예: macOS의 `/System/Library/Fonts/AppleSDGothicNeo.ttc`).
 
 ```sh
 npm ci

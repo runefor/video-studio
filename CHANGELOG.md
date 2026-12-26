@@ -26,9 +26,11 @@ Changes promoted from `develop` to `main`. Each entry links the issue that holds
 - `repair` no longer extends scenes of a project with a `voiceover`, which moved captions and cuts away from the recording.
 - `make` keeps numbers that belong to the copy, such as "10초 만에", "5분 거리" and "1:1 상담", and reads the video length and shape from the words that describe the video. It prints the length, format and scene count it understood.
 - FFmpeg MP4 exports use one color encoding (BT.709, limited range) for cards, PNG, JPEG and video scenes. A plan that opens on a JPEG and has narration or a declared output profile no longer fails. HDR and wide-gamut clips keep their own colors and tags.
+- FFmpeg renders stop with `MISSING_GLYPH` when the font lacks a character, instead of drawing a crossed box.
 
 ### Migration
 
+- The npm Noto fonts lack characters such as ₩, →, ★, ① and Hanja. Copy that uses them now needs `VIDEO_STUDIO_FONT`, for example `/System/Library/Fonts/AppleSDGothicNeo.ttc` on macOS.
 - Plans that already place a verified sequence at another frame rate no longer render. Render the sequence again at the plan's rate, then receive and place it. If several scenes are affected, first delete the `verification` field of each one in `private/<slug>/video.json`, because `place-sequence` and `undo` stop while another scene is still mismatched. Placing the new bundles pins them again.
 - Plans without `schemaVersion` keep rendering. Run `npm run studio -- migrate <slug>` before using `apply`, layers or effects, and `undo <slug>` to revert.
 - Stale-preview detection now also covers the FFmpeg build, the renderer code and `VIDEO_STUDIO_FONT`. Run `compare` again after upgrading FFmpeg or Studio.
