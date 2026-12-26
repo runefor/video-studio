@@ -240,6 +240,8 @@ async function main([command, ...args]) {
       for (const scene of brief.scenes) scene.technique = values.technique;
     }
     const project = createProject(brief, engineName(values.engine), values.slug, assets);
+    const seconds = brief.scenes.reduce((sum, scene) => sum + scene.frames, 0) / brief.fps;
+    console.log(`해석 · ${Number(seconds.toFixed(2))}초 · ${brief.format} · 장면 ${brief.scenes.length}개`);
     console.log(`Project ${project.slug}\n  ${project.file}\n  public/${project.slug}/copy.md\n  npm run studio -- render ${project.slug}`);
     const picks = recommendTechniques(prompt, 2).map(item => item.name);
     console.log(`기법 후보 · ${picks.join(" / ")}\n  npm run studio -- guide --project ${project.slug}`);

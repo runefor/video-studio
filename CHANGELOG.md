@@ -24,6 +24,7 @@ Changes promoted from `develop` to `main`. Each entry links the issue that holds
 - A receipt-verified PNG sequence whose frame rate differs from the plan now stops with `SEQUENCE_FPS_MISMATCH` instead of playing at the wrong speed.
 - MTS, M2TS, TS and AVI clips with B-frames no longer stall the FFmpeg render when a scene needs the whole clip. A stalled FFmpeg process now ends in an error.
 - `repair` no longer extends scenes of a project with a `voiceover`, which moved captions and cuts away from the recording.
+- `make` keeps numbers that belong to the copy, such as "10초 만에", "5분 거리" and "1:1 상담", and reads the video length and shape from the words that describe the video. It prints the length, format and scene count it understood.
 
 ### Migration
 
