@@ -74,14 +74,27 @@ function ratio(value) {
   return [n, d];
 }
 
+const motionBackendPolicies = Object.freeze({
+  "dom-chromium": "dom-frame-ready-v1",
+  "html-chromium": "html-seek-ready-v1",
+});
+const studioBackendPolicies = Object.freeze({
+  "ffmpeg-filtergraph": "ffmpeg-filtergraph-v1",
+  "chromium-dom": "hf-build-ready-fence-v1",
+  "hero3d-webgl2": "hf-build-ready-fence-v1",
+  "hero3d-webgl2-motion": "hf-build-ready-fence-v1",
+});
+
 function checkSequence(result) {
   const {frames, timing, media} = result.output;
-  const validMotion = result.producer.id === "motion" && result.producer.backend === "dom-chromium" &&
-    result.producer.distribution.kind === "sdk" && result.producer.distribution.id === "runefor-motion";
-  const validStudio = result.producer.id === "video-studio" &&
-    ["ffmpeg-filtergraph", "chromium-dom", "hero3d-webgl2", "hero3d-webgl2-motion"].includes(result.producer.backend) &&
-    result.producer.distribution.kind === "producer-package" && result.producer.distribution.id === "video-studio";
-  check((validMotion || validStudio) && result.producer.version === result.producer.distribution.version, "UNSUPPORTED_PRODUCER");
+  const {id, version, backend, distribution} = result.producer;
+  const validMotion = id === "motion" && Object.hasOwn(motionBackendPolicies, backend) &&
+    distribution.kind === "sdk" && distribution.id === "runefor-motion";
+  const validStudio = id === "video-studio" && Object.hasOwn(studioBackendPolicies, backend) &&
+    distribution.kind === "producer-package" && distribution.id === "video-studio";
+  check((validMotion || validStudio) && version === distribution.version, "UNSUPPORTED_PRODUCER");
+  const expectedPolicy = validMotion ? motionBackendPolicies[backend] : studioBackendPolicies[backend];
+  check(result.readiness.policy === expectedPolicy, "UNSUPPORTED_READINESS_POLICY");
   check(result.requested.profile === media.profile && media.color.primaries === "unspecified" &&
     media.color.transfer === "unspecified", "UNSUPPORTED_PROFILE");
   const ids = new Set(), paths = new Set();

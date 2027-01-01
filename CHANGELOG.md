@@ -17,6 +17,7 @@ Changes promoted from `develop` to `main`. Each entry links the issue that holds
 - Cross-platform Korean narration (`narrate [--voice <name>]` via Windows SAPI, macOS `say`, and Linux `espeak-ng`), reading-weighted scene pacing (`make --pacing reading`), reversible mobile QC `repair [--dry-run]`, and cross-platform GPU/process-tree RSS telemetry in `npm run bench`.
 - `sound <slug>` derives sound cues from the plan's frame clock, runs the bundled-CC0 sound pass with the voiceover kept on top, and publishes `<engine>-sound.mp4` only when it measures about -16 LUFS with true peak below -4 dBFS and every licence is known ([#11](https://github.com/runefor/video-studio/issues/11)).
 - `render`, `preview` and `sound` write a `studio.render-record/1` record next to the output, and `verify <slug>` reports `verified` or `rejected` with `STALE_INPUT`, `OUTPUT_CHANGED` or `TOOL_MISMATCH`. This is Studio's own record, not the cross-repository render-result contract ([#11](https://github.com/runefor/video-studio/issues/11)).
+- `receive-motion` accepts Motion `html-chromium` sequences paired with `html-seek-ready-v1` alongside `dom-chromium` (`dom-frame-ready-v1`), and enforces exact producer/backend/readiness-policy pairing (`UNSUPPORTED_READINESS_POLICY`) ([#39](https://github.com/runefor/video-studio/issues/39)).
 - Hosted CI runs a light Ubuntu gate on pull requests and the full check on Windows, macOS and Linux once per `main` merge ([#3](https://github.com/runefor/video-studio/issues/3), [#13](https://github.com/runefor/video-studio/issues/13)).
 
 ### Fixed
