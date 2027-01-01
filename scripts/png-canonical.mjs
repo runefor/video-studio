@@ -130,6 +130,10 @@ export function decodePngPixels(bytes, label = "frame.png") {
     const prevRow = (y - 1) * rowBytes;
     const filter = filtered[srcRow];
     if (filter > 4) throw new PlanError("INVALID_SCANLINES", `Unsupported PNG filter ${filter} in ${label}`);
+    if (filter === 0) {
+      filtered.copy(pixels, dstRow, srcRow + 1, srcRow + 1 + rowBytes);
+      continue;
+    }
     for (let i = 0; i < rowBytes; i++) {
       const raw = filtered[srcRow + 1 + i];
       const left = i >= bpp ? pixels[dstRow + i - bpp] : 0;
