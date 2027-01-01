@@ -193,22 +193,30 @@ export function buildRenderResultReceipt({
 
 export function buildMovDerivationReceipt({
   slug, plan, metadata, profileSpec, receipt, receiptBytes, ffmpegVersion, ffmpegArgs, movFile,
+  timing: explicitTiming, transformerFile = deliverScriptFile, transformerId = "video-studio-deliver",
 }) {
   const pkgBytes = readFileSync(packageFile);
   const { version } = JSON.parse(pkgBytes.toString("utf8"));
-  const deliverBytes = readFileSync(deliverScriptFile);
+  const transformerBytes = readFileSync(transformerFile);
   const movBytes = statSync(movFile).size;
   const movSha = digest(movFile);
   const rgba = profileSpec.alphaMode === "straight";
-  const frameCount = metadata.durationInFrames;
+  const frameCount = explicitTiming?.frameCount ?? metadata.durationInFrames;
+  const timing = explicitTiming ?? {
+    fps: `${plan.fps}/1`,
+    timeBase: `1/${plan.fps}`,
+    frameCount,
+    durationTicks: String(frameCount),
+  };
+  const trackTimescale = Number(String(timing.fps).split("/")[0]);
   const ffmpegVer = String(ffmpegVersion || "local");
   const derivation = {
     schema: derivationSchema,
     status: "complete",
     transformer: {
-      id: "video-studio-deliver",
+      id: safeContractId(transformerId, "transformer"),
       version: safeContractId(version, "1.0.0"),
-      artifact: blobBytes(deliverBytes),
+      artifact: blobBytes(transformerBytes),
     },
     input: {
       schema: renderResultSchema,
@@ -224,15 +232,15 @@ export function buildMovDerivationReceipt({
         artifact: blobBytes(Buffer.from(`ffmpeg@${ffmpegVer}`)),
       },
       recipe: blobBytes(Buffer.from(JSON.stringify(ffmpegArgs))),
-      trackTimescale: plan.fps,
+      trackTimescale,
     },
     output: {
       id: safeContractId(`${slug}-mov`, "movie"),
       kind: "movie",
       media: {
         profile: rgba ? "png-mov-rgba/1" : "png-mov-rgb/1",
-        width: metadata.width,
-        height: metadata.height,
+        width: receipt.output.media.width,
+        height: receipt.output.media.height,
         container: "mov",
         video: {
           codec: "png",
@@ -248,12 +256,7 @@ export function buildMovDerivationReceipt({
         },
         audio: { mode: "none", streams: 0 },
       },
-      timing: {
-        fps: `${plan.fps}/1`,
-        timeBase: `1/${plan.fps}`,
-        frameCount,
-        durationTicks: String(frameCount),
-      },
+      timing,
       file: {
         path: "movie.mov",
         bytes: movBytes,
@@ -265,6 +268,43 @@ export function buildMovDerivationReceipt({
     throw new PlanError("INVALID_DERIVATION", "Generated derivation/1 receipt did not satisfy the common schema");
   }
   return derivation;
+}
+
+export function verifyEditingRenderResult({
+  bundleDir, reportPath, policy = "strict-handoff/1", handoff,
+}) {
+  if (!["media-inspection/1", "strict-handoff/1"].includes(policy)) {
+    throw new PlanError("UNSUPPORTED_POLICY", `Unsupported Editing verification policy: ${policy}`);
+  }
+  if (!process.env.VIDEO_EDITING_HOME) {
+    throw new PlanError("TOOL_UNAVAILABLE", "Set VIDEO_EDITING_HOME to a video-editing checkout so Editing can verify the render result.");
+  }
+  const bridge = fileURLToPath(new URL("./vedit.mjs", import.meta.url));
+  let tempDir;
+  try {
+    const cliArgs = [bridge, "motion", "verify-result", resolve(bundleDir), "--policy", policy, "--report", resolve(reportPath)];
+    if (handoff) {
+      tempDir = mkdtempSync(join(dirname(resolve(reportPath)), ".handoff-"));
+      const handoffFile = join(tempDir, "handoff.json");
+      writeFileSync(handoffFile, canonicalJson(handoff));
+      cliArgs.push("--handoff", handoffFile);
+    }
+    cliArgs.push("--json");
+    const run = spawnSync(process.execPath, cliArgs, { encoding: "utf8", maxBuffer: 16 * 1024 * 1024 });
+    if (run.error) throw run.error;
+    const output = (run.status === 0 ? run.stdout : run.stderr).trim();
+    let report;
+    try { report = JSON.parse(output.split(/\r?\n/).pop()); } catch { /* reported below */ }
+    if (run.status !== 0 || report?.code !== "ok") {
+      const reason = report?.code ? `${report.code}: ${report.message}` : output || `exit ${run.status}`;
+      throw Object.assign(new Error(`Editing verify-result rejected the bundle (${reason})`), {
+        code: report?.code ?? "verification", details: report?.details, exitCode: run.status || 1,
+      });
+    }
+    return report;
+  } finally {
+    if (tempDir) rmSync(tempDir, { recursive: true, force: true });
+  }
 }
 
 async function captureCanonicalFrames({ engine, inputs, rawDir, outFramesDir, profileSpec }) {
@@ -328,11 +368,23 @@ async function captureCanonicalFrames({ engine, inputs, rawDir, outFramesDir, pr
 
 export async function deliver(project, {
   target, engine: selected, out, verify = true, profile, deriveMov = false,
+  verifyEditing = false, editingPolicy = "strict-handoff/1",
 }) {
   if (!["editing", "render-result"].includes(target)) {
     throw new PlanError("UNSUPPORTED_TARGET", `Unknown delivery target: ${target}. Use --target editing or --target render-result.`);
   }
   if (project.kind !== "prompt") throw new Error("Choose a project made from a prompt.");
+  if (target === "render-result" && verifyEditing) {
+    if (!deriveMov) {
+      throw new PlanError("UNSUPPORTED_PROFILE", "--verify-editing on render-result requires --derive-mov (Editing consumes the silent PNG MOV derivation).");
+    }
+    if (!["media-inspection/1", "strict-handoff/1"].includes(editingPolicy)) {
+      throw new PlanError("UNSUPPORTED_POLICY", `Unsupported --editing-policy: ${editingPolicy}`);
+    }
+    if (!process.env.VIDEO_EDITING_HOME) {
+      throw new PlanError("TOOL_UNAVAILABLE", "Set VIDEO_EDITING_HOME to a video-editing checkout so Editing can verify the render result.");
+    }
+  }
   if (target === "editing") {
     if (deriveMov) {
       throw new PlanError("UNSUPPORTED_PROFILE", "--derive-mov applies to --target render-result; --target editing always writes asset.mov.");
@@ -492,7 +544,52 @@ export async function deliver(project, {
         movie: join(dir, "movie.mov"),
         sha256: derivation.output.file.sha256,
         bytes: derivation.output.file.bytes,
+        transformerSha256: derivation.transformer.artifact.sha256,
       };
+    }
+
+    let verificationReportPath;
+    let editingSummary;
+    if (deriveMov && verifyEditing) {
+      const reportPath = `${dir}-verification.json`;
+      const copyFile = join(inputs.assetsDir, "copy.md");
+      let tempProjectFile;
+      try {
+        const projectPath = copyBytes.length
+          ? copyFile
+          : (tempProjectFile = join(scratch, "project.md"), writeFileSync(tempProjectFile, "\n"), tempProjectFile);
+        const handoff = editingPolicy === "strict-handoff/1"
+          ? {
+            schema: "editing.render-result-trust/1",
+            inputs: {
+              job_path: resolve(project.file),
+              project_path: resolve(projectPath),
+              assets_root: resolve(inputs.assetsDir),
+            },
+            origin: {
+              producer_id: receipt.producer.id,
+              producer_version: receipt.producer.version,
+              backend: receipt.producer.backend,
+              readiness_policy: receipt.readiness.policy,
+              distribution_path: packageFile,
+              expected_distribution_sha256: receipt.producer.distribution.artifact.sha256,
+              expected_source_sha256: receipt.producer.source.artifact.sha256,
+              transformer_path: deliverScriptFile,
+              expected_transformer_sha256: derivationSummary.transformerSha256,
+            },
+          }
+          : undefined;
+        editingSummary = verifyEditingRenderResult({
+          bundleDir: staging,
+          reportPath,
+          policy: editingPolicy,
+          handoff,
+        });
+        verificationReportPath = reportPath;
+      } catch (error) {
+        if (verificationReportPath) rmSync(verificationReportPath, { force: true });
+        throw error;
+      }
     }
 
     renameSync(staging, dir);
@@ -509,7 +606,20 @@ export async function deliver(project, {
       fps: `${inputs.plan.fps}/1`,
       nonOpaquePixelsObserved: captured.nonOpaquePixelsObserved,
       verified: true,
-      ...(derivationSummary && { derivation: derivationSummary }),
+      ...(derivationSummary && {
+        derivation: {
+          schema: derivationSummary.schema,
+          profile: derivationSummary.profile,
+          movie: derivationSummary.movie,
+          sha256: derivationSummary.sha256,
+          bytes: derivationSummary.bytes,
+        },
+      }),
+      ...(editingSummary && {
+        editing: editingSummary.code,
+        editingPolicy,
+        editingReport: verificationReportPath,
+      }),
     };
   } catch (error) {
     rmSync(staging, { recursive: true, force: true });

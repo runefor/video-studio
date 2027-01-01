@@ -6,8 +6,8 @@ import { crc32, inflateSync } from "node:zlib";
 import Ajv2020 from "ajv/dist/2020.js";
 
 const schemaBytes = await readFile(new URL("../src/contracts/render-result-v1.schema.json", import.meta.url));
-// Motion 1f27b62, contracts/render-result/v1/schema.json.
-if (createHash("sha256").update(schemaBytes).digest("hex") !== "4bd3abcb02ea64d89561ea34d7b4fb60990abe94e230922cb3ba9c01a01b5e01")
+// Motion contracts/render-result/v1/schema.json (approved Common Render Result v1).
+if (createHash("sha256").update(schemaBytes).digest("hex") !== "529d136c88c122a5be34f61993f7429d2636d30a6c7f316064af2abff45fa44c")
   throw new Error("CONTRACT_DIGEST_MISMATCH");
 const schema = JSON.parse(schemaBytes);
 const validate = new Ajv2020({strict: false}).compile(schema);
