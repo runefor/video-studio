@@ -102,15 +102,21 @@ export function createProject(brief, engine, requestedSlug, media = []) {
   }
 }
 
-export function loadProject(project, plan = readJSON(project.file)) {
+// Edits and undo may leave narration behind the plan. Rendering never does.
+export function loadProject(project, plan = readJSON(project.file), {allowStaleNarration = false} = {}) {
   const metadata = validatePlan(plan);
   if (plan.slug !== project.slug) throw new Error(`video.json slug must match its directory: ${project.slug}`);
   const assetsDir = resolve("public", project.slug);
   checkProjectCopyLocation(assetsDir);
   const copy = parseCopyTable(readFileSync(join(assetsDir, "copy.md"), "utf8"));
-  validateCopy(plan, copy);
+  let staleNarration = false;
+  // The narration check runs last in validateCopy, so nothing else is skipped here.
+  try { validateCopy(plan, copy); } catch (error) {
+    if (!allowStaleNarration || error.code !== "STALE_NARRATION") throw error;
+    staleNarration = true;
+  }
   checkLocalAssets(plan, assetsDir);
-  return {plan, copy, assetsDir, metadata};
+  return {plan, copy, assetsDir, metadata, staleNarration};
 }
 
 export function setSceneTechnique(project, number, technique, options = {}) {

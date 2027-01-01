@@ -30,7 +30,7 @@ Studio measures the staged MP4 again with FFmpeg `ebur128`. The integrated loudn
 
 ### Reproduction records
 
-The record is `out/<slug>/<engine>.record.json`, `<engine>-preview.record.json` or `<engine>-sound.record.json`, written by [render-record.mjs](../scripts/render-record.mjs) (`writeRecord`, `verifyRecord`). Its schema is `studio.render-record/1`. For receipt-bearing Motion renders, use the Studio intake command below.
+The record is `out/<slug>/<engine>.record.json`, `<engine>-preview.record.json` or `<engine>-sound.record.json`, written by [render-record.mjs](../scripts/render-record.mjs) (`writeRecord`, `verifyRecord`). Its schema is `studio.render-record/1`. Project inputs are hashed before the render starts, so a file saved during the render makes the record stale. Hand-edited files of a generated HyperFrames project are recorded with the role `edited-snapshot`. For receipt-bearing Motion renders, use the Studio intake command below.
 
 ### Receive a Motion PNG sequence
 
@@ -48,7 +48,7 @@ npm run studio -- place-sequence video-01 1 shot-01/bundle/frames
 npm run studio -- place-sequence video-01 1 hud-01/bundle/frames --overlay --from 0.4 --to 2.0
 ```
 
-When placing a `.../bundle/frames` directory that has a sibling `verification.json`, Studio pins its SHA-256 automatically (`verification: {path, sha256}`) and re-verifies every frame against `bundle/render-result.json` before preflight and rendering. Both FFmpeg (composited in full-chroma 8-bit planar RGB via `format=gbrp`, including lossless `editingProfile` PNG MOV hand-off) and HyperFrames render `sequence` backgrounds and `overlay` layers, and `studio.render-record/1` hashes every used PNG frame and receipt.
+When placing a `.../bundle/frames` directory that has a sibling `verification.json`, Studio pins its SHA-256 automatically (`verification: {path, sha256}`) and re-verifies every frame against `bundle/render-result.json` before preflight and rendering. Each PNG fills one plan frame, so a pinned sequence must have the plan's frame rate. Placement and rendering stop with `SEQUENCE_FPS_MISMATCH` otherwise. An unpinned folder has no recorded rate and always plays one PNG per plan frame. Both FFmpeg (composited in full-chroma 8-bit planar RGB via `format=gbrp`, including lossless `editingProfile` PNG MOV hand-off) and HyperFrames render `sequence` backgrounds and `overlay` layers, and `studio.render-record/1` hashes every used PNG frame and receipt.
 
 Use a new output directory under a Studio-controlled local parent. A failed inspection exits nonzero before publication; an existing destination is preserved. If the process is forcibly stopped while publishing, check that no other receiver is active before removing a stale `.motion-intake-publish.lock` in the output parent.
 
@@ -92,7 +92,7 @@ A `model` layer can describe a local asset or a procedural scene preset, along w
 
 `npm run studio -- preflight <slug> [--engine ffmpeg|hyperframes] --json` reports the effective adapter, its backend and geometry support, target size, output capabilities and locally identified tool versions. Render and preview apply the same capability checks before staging. `requirements` can specify `backend`, a full-export `maxPixels` budget, exact version tokens in `tools`, an `output` profile and `rendering`. Only `raster` rendering is available; see [quality tiers](local-verification.md#quality-tiers). Unsupported requests return a code and details, with any eligible engine named where applicable. Choosing a different engine or replacing a model with a prerender is explicit.
 
-For FFmpeg, `output: {"kind":"studio-mp4","pixelFormat":"yuv420p","audio":"none"}` asserts a profile before capture and checks the staged MP4 before publication. The profile is H.264, 8-bit opaque 4:2:0 and has no audio, or AAC with a local music or voiceover track. Color fields reported as `unspecified` leave color tags unconstrained. HyperFrames `render` declares the MP4 container; for lossless PNG sequences, Straight RGBA8 overlays and zero-reencode PNG MOV hand-offs across both engines, use [`studio deliver`](#video-editing-hand-off) (`--target editing` or `--target render-result`).
+For FFmpeg, `output: {"kind":"studio-mp4","pixelFormat":"yuv420p","audio":"none"}` asserts a profile before capture and checks the staged MP4 before publication. The profile is H.264, 8-bit opaque 4:2:0 and has no audio, or AAC with a local music or voiceover track. FFmpeg converts every scene to BT.709 limited range and tags it. HDR (PQ or HLG) and wide-gamut (Display P3 or BT.2020) clips keep their own colors and tags. Untagged HD clips are read as BT.709. Color fields reported as `unspecified` are not checked. HyperFrames `render` declares the MP4 container; for lossless PNG sequences, Straight RGBA8 overlays and zero-reencode PNG MOV hand-offs across both engines, use [`studio deliver`](#video-editing-hand-off) (`--target editing` or `--target render-result`).
 
 #### Example for a technique contributor
 

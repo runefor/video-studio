@@ -2,7 +2,7 @@
 
 ## 첫 영상 만들기
 
-Node.js 22 이상, `ffmpeg`, `ffprobe`를 설치합니다. FFmpeg 빌드에는 `drawtext`, `perspective`, `libx264`, AAC가 필요합니다. 한글 글꼴을 설치하거나 `VIDEO_STUDIO_FONT`에 로컬 글꼴 파일의 절대 경로를 지정합니다.
+Node.js 22 이상, `ffmpeg`, `ffprobe`를 설치합니다. FFmpeg 빌드에는 `drawtext`, `perspective`, `libx264`, AAC가 필요합니다. 한글 글꼴을 설치하거나 `VIDEO_STUDIO_FONT`에 로컬 글꼴 파일의 절대 경로를 지정합니다. npm으로 설치되는 기본 글꼴에는 ₩, →, ★, ①, 한자, 이모지가 없습니다. 이런 글자를 쓰면 `MISSING_GLYPH`로 중단하니, 그 글자가 있는 글꼴을 지정하세요(예: macOS의 `/System/Library/Fonts/AppleSDGothicNeo.ttc`).
 
 ```sh
 npm ci
@@ -20,7 +20,7 @@ node scripts/studio.mjs make "15초 세로 제품 소개" --slug video-02 --medi
 node scripts/studio.mjs choose video-02 B --id "<시안 ID>"
 ```
 
-두 시안의 앞부분을 최대 4초까지 비교할 수 있습니다. 시안 ID는 비교 페이지에서 확인합니다. 장면표, 문구, 소재를 바꿨다면 `compare video-02`로 새 시안을 만드세요. 두 번째 컷을 1초 늘리려면 `edit video-02 2 --add-seconds 1`, 직전 편집을 되돌리려면 `undo video-02`, 변경 사항을 내보내려면 `render video-02`를 사용합니다. 각 명령은 `node scripts/studio.mjs` 뒤에 붙입니다.
+두 시안의 앞부분을 최대 4초까지 비교할 수 있습니다. 시안 ID는 비교 페이지에서 확인합니다. 어느 안이든 고르면 모든 장면의 카메라 기법이 그 안의 것으로 바뀌므로, `--technique`를 함께 쓰면 시안 없이 바로 렌더합니다. 장면표, 문구, 소재를 바꿨다면 `compare video-02`로 새 시안을 만드세요. 두 번째 컷을 1초 늘리려면 `edit video-02 2 --add-seconds 1`, 직전 편집을 되돌리려면 `undo video-02`, 변경 사항을 내보내려면 `render video-02`를 사용합니다. 각 명령은 `node scripts/studio.mjs` 뒤에 붙입니다.
 
 기법 하나만 바꿔 비교할 수도 있습니다. `compare video-02 --scene 2 --technique tint --param opacity=0.3 --from 0.5 --to 1.5`는 현재 장면표(A)와 두 번째 장면에만 색 효과를 넣은 안(B)을 효과가 걸리는 구간만 렌더해 보여줍니다. 소재, 문구, 길이, 소리는 두 안이 같습니다. 비교 없이 바로 넣으려면 `apply video-02 2 tint --param opacity=0.3`, 되돌리려면 `undo video-02`를 씁니다. 장면표나 시드, 소재, FFmpeg 버전이 바뀌면 이전 비교는 선택할 수 없으니 다시 만드세요. 사용할 수 있는 기법과 값은 `guide`의 카탈로그나 `techniques`에서 확인합니다.
 
@@ -58,9 +58,9 @@ npm run studio -- preview video-01
 npm run studio -- render video-01
 ```
 
-프롬프트 작성 단계에서 문장 길이에 비례해 장면 길이를 배분하려면 `make ... --pacing reading`을 사용합니다. 이미 만든 프로젝트의 읽기 시간 부족(`reading-speed`)이나 정적인 슬라이드쇼 배치(`static-sequence`)는 `npm run studio -- review video-01`로 점검하고, `npm run studio -- repair video-01`로 문구 수정 없이 안전한 항목만 자동 보정한 뒤 필요하면 `undo video-01`로 되돌릴 수 있습니다.
+프롬프트 작성 단계에서 문장 길이에 비례해 장면 길이를 배분하려면 `make ... --pacing reading`을 사용합니다. 이미 만든 프로젝트의 읽기 시간 부족(`reading-speed`)이나 정적인 슬라이드쇼 배치(`static-sequence`)는 `npm run studio -- review video-01`로 점검하고, `npm run studio -- repair video-01`로 문구 수정 없이 안전한 항목만 자동 보정한 뒤 필요하면 `undo video-01`로 되돌릴 수 있습니다. `voiceover`가 있으면 음성과 자막이 어긋나지 않도록 장면 길이는 자동으로 늘리지 않습니다. 배경 영상이 늘어날 장면보다 짧을 때도 반복을 막기 위해 그대로 둡니다.
 
-외부에서 렌더한 PNG 시퀀스(예: `receive-motion`으로 검증한 Motion 시퀀스나 Ink Studio 프레임 폴더)를 `public/<slug>/` 아래에 두었다면 `npm run studio -- place-sequence video-01 1 shot-01/bundle/frames`(배경) 또는 `--overlay --from 0.5 --to 2.0`(투명 RGBA 오버레이)로 장면에 바로 배치하고 `undo video-01`로 되돌릴 수 있습니다.
+외부에서 렌더한 PNG 시퀀스(예: `receive-motion`으로 검증한 Motion 시퀀스나 Ink Studio 프레임 폴더)를 `public/<slug>/` 아래에 두었다면 `npm run studio -- place-sequence video-01 1 shot-01/bundle/frames`(배경) 또는 `--overlay --from 0.5 --to 2.0`(투명 RGBA 오버레이)로 장면에 바로 배치하고 `undo video-01`로 되돌릴 수 있습니다. 검증한 시퀀스는 프로젝트와 FPS가 같아야 하며, 다르면 `SEQUENCE_FPS_MISMATCH`로 중단합니다.
 
 음성을 합성한 실제 길이로 자막의 시작·끝 프레임을 정합니다. 장면이 짧으면 해당 장면의 `frames`를 늘리고 다시 합성합니다. 생성 후 원고, 장면 순서, 길이 또는 FPS를 바꾸면 합성을 다시 실행합니다. 녹음해 둔 음성은 `voiceover`에 연결하고 장면마다 `captions`에 `key`, `startFrame`, `endFrame`을 넣을 수 있습니다. FFmpeg 완성본은 `out/<slug>/ffmpeg.mp4`에 저장됩니다.
 

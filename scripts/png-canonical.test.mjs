@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -19,6 +19,7 @@ import {
   parseHexRgb,
 } from "./png-canonical.mjs";
 import { buildHyperframesDocument } from "./render-hyperframes.mjs";
+import { captionTop, wrap } from "./render-ffmpeg-text.mjs";
 
 const haveFFmpeg = ["ffmpeg", "ffprobe"].every(bin => spawnSync(bin, ["-version"], {stdio: "ignore"}).status === 0);
 
@@ -221,6 +222,18 @@ test("normalizeCapturedSequence, muxPngSequenceToMov, derivation/1 and receive-m
     rawDir: opaqueRaw, outFramesDir: join(dir, "fail-rgba"), frameCount: 1, width, height, profile: "png-sequence-rgba/1",
   }), {code: "MISSING_OVERLAY_ALPHA"});
 
+  // Chromium saves a fully opaque frame as RGB24. One such frame inside a transparent sequence becomes alpha 255.
+  const mixedRaw = join(dir, "raw-mixed");
+  mkdirSync(mixedRaw);
+  const rgb = Buffer.from(Array.from({length: width * height * 3}, (_, i) => i & 255));
+  writeFileSync(join(mixedRaw, "frame_000001.png"), readFileSync(join(rawDir, "frame_000001.png")));
+  writeFileSync(join(mixedRaw, "frame_000002.png"), encodeFilteredAncillaryPng(width, height, false, rgb));
+  const mixed = {rawDir: mixedRaw, frameCount: 2, width, height, profile: "png-sequence-rgba/1"};
+  normalizeCapturedSequence({...mixed, outFramesDir: join(dir, "mixed")});
+  const [, opaqueFrame] = readdirSync(join(dir, "mixed")).sort();
+  const opaquePixels = spawnSync("ffmpeg", ["-v", "error", "-i", join(dir, "mixed", opaqueFrame), "-pix_fmt", "rgba", "-f", "rawvideo", "-"]).stdout;
+  assert.deepEqual(opaquePixels, Buffer.from(Array.from({length: width * height * 4}, (_, i) => i % 4 === 3 ? 255 : (Math.floor(i / 4) * 3 + i % 4) & 255)));
+
   // Canonicalize 1-based raw RGBA captures into a render-result/1 bundle + packet-copied RGBA MOV:
   const bundleDir = join(dir, "rgba-bundle");
   const outFramesDir = join(bundleDir, "frames");
@@ -284,4 +297,26 @@ test("normalizeCapturedSequence, muxPngSequenceToMov, derivation/1 and receive-m
   assert.equal(verification.verdict, "verified");
   assert.equal(verification.profile, "png-sequence-rgba/1");
   assert.equal(verification.observations.nonOpaquePixelsObserved, true);
+});
+
+test("HyperFrames keeps long copy inside the frame and above the captions, and loops a short clip", () => {
+  const plan = {
+    schemaVersion: 1, seed: 0, slug: "video-01", engine: "hyperframes", format: "landscape", style: "cinema", fps: 25,
+    scenes: [{id: "scene-1", kind: "video", frames: 50, video: "clip.mp4", title: "t", body: "b", captions: [{key: "c", startFrame: 0, endFrame: 50}]}],
+  };
+  const copy = {t: "가나다라 ".repeat(18).trim(), b: "본문 문장입니다 ".repeat(22).trim(), c: "자막 문장입니다 ".repeat(18).trim()};
+  const build = scenes => buildHyperframesDocument({plan: {...plan, scenes}, copy, files: new Map([["clip.mp4", {name: "clip.mp4"}]]),
+    sequenceMap: new Map(), metadata: validatePlan({...plan, scenes}), quality: "export", useMotion: false, alphaMode: "opaque"});
+  const {captions, ...bare} = plan.scenes[0];
+  assert.equal(captions.length, 1);
+  for (const [scenes, captioned] of [[plan.scenes, true], [[bare], false]]) {
+    const html = build(scenes);
+    const [h1, p] = [/<h1 style="font-size:(\d+)px/, /<p style="font-size:(\d+)px/].map(rule => Number(rule.exec(html)[1]));
+    const bottom = Number(/class="words" style="bottom:(\d+)px"/.exec(html)?.[1] ?? 1080 * 0.12);
+    const height = wrap(copy.t, 1920 * 0.8 / h1).length * h1 * 1.23 + (wrap(copy.b, 1920 * 0.8 / p).length * 1.45 + 0.75) * p;
+    assert(bottom + height <= 1080 * 0.94 + 1, `${bottom} + ${height}`);
+    assert.equal(bottom > 1080 * 0.12, captioned);
+    if (captioned) assert(1080 - bottom <= captionTop(plan.scenes[0], copy, 1920, 1080));
+    assert.match(html, /<video [^>]* loop>/);
+  }
 });

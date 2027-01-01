@@ -10,7 +10,7 @@ import { heroModels } from "../src/prompt/hero-models.mjs";
 import { requireRenderCapabilities } from "../src/prompt/render-contract.mjs";
 import { PlanError, planVersion } from "../src/prompt/scene-schema.mjs";
 import { validatePlan } from "../src/prompt/plan.mjs";
-import { inspectTool, projectEngine } from "./render-preflight.mjs";
+import { decodeProbe, inspectTool, projectEngine } from "./render-preflight.mjs";
 import { readJSON } from "./projects.mjs";
 import { collectSequenceAssets } from "./sequence-assets.mjs";
 
@@ -95,12 +95,11 @@ export function checkLoudness(loudness) {
   }
 }
 
-export function probeOutput(file, {loudness} = {}) {
-  const run = spawnSync("ffprobe", ["-v", "error", "-count_frames", "-show_entries",
-    "format=duration:stream=codec_type,codec_name,width,height,r_frame_rate,nb_read_frames,sample_rate,channels", "-of", "json", file],
-  {encoding: "utf8", windowsHide: true, timeout: 120_000});
-  if (run.error || run.status !== 0) throw new PlanError("OUTPUT_UNREADABLE", "ffprobe could not read the output");
-  const {streams = [], format} = JSON.parse(run.stdout);
+export function probeOutput(file, {loudness, size}) {
+  const probe = decodeProbe(file, ["-show_entries",
+    "format=duration:stream=codec_type,codec_name,width,height,r_frame_rate,nb_read_frames,sample_rate,channels"], size);
+  if (!probe) throw new PlanError("OUTPUT_UNREADABLE", "ffprobe could not read the output");
+  const {streams = [], format} = probe;
   const video = streams.find(stream => stream.codec_type === "video");
   const audio = streams.find(stream => stream.codec_type === "audio");
   return {
@@ -112,8 +111,13 @@ export function probeOutput(file, {loudness} = {}) {
 
 const hashInput = ({role, file}) => ({role, path: portablePath(file), sha256: sha256File(file)});
 
+// Hash before rendering: a file saved while the render runs must show up as stale, not as this output's input.
+// The renderer explains a missing file better than a failed hash would.
+export const hashProjectInputs = (project, plan) => projectInputs(project, plan)
+  .map(({role, file}) => ({role, path: portablePath(file), sha256: hashOrNull(file)}));
+
 // toolNames defaults to the engine adapter's tools; extraTools adds identities such as the sound kit.
-export function writeRecord({output, command, project, plan, engine, stage, extraInputs = [], toolNames, extraTools = {}, loudness}) {
+export function writeRecord({output, command, project, plan, engine, stage, inputs = hashProjectInputs(project, plan), extraInputs = [], toolNames, extraTools = {}, loudness}) {
   const metadata = validatePlan(plan);
   const capabilities = requireRenderCapabilities(plan, engine, metadata);
   const tools = {node: process.version};
@@ -125,9 +129,9 @@ export function writeRecord({output, command, project, plan, engine, stage, extr
     stage, project: project.slug, engine, backend: capabilities.backend,
     seed: plan.schemaVersion === planVersion ? plan.seed : 0,
     command: ["studio", ...command],
-    inputs: [...projectInputs(project, plan), ...extraInputs].map(hashInput),
+    inputs: [...inputs, ...extraInputs.map(hashInput)],
     tools: {...tools, ...extraTools},
-    output: {path: portablePath(output), sha256: sha256File(output), bytes: statSync(output).size, ...probeOutput(output, {loudness})},
+    output: {path: portablePath(output), sha256: sha256File(output), bytes: statSync(output).size, ...probeOutput(output, {loudness, size: {...metadata, frames: metadata.durationInFrames}})},
   };
   const file = recordFile(resolve(output));
   writeFileSync(file + ".tmp", JSON.stringify(record, null, 2) + "\n");
@@ -159,7 +163,7 @@ export function verifyRecord(file) {
     errors.push({code: "OUTPUT_CHANGED", message: "The output bytes differ from the record. Run the recorded command again.", path});
   } else {
     const loudness = audio?.loudness && measureLoudness(path);
-    const facts = probeOutput(path, {loudness});
+    const facts = probeOutput(path, {loudness, size: video ?? {width: 0, height: 0, frames: 0}});
     const same = near(facts.duration, duration) && isDeepStrictEqual(facts.video, video) &&
       isDeepStrictEqual({...facts.audio, loudness: undefined}, {...audio, loudness: undefined}) &&
       (!loudness || ["integrated", "truePeak"].every(key => near(loudness[key], audio.loudness[key]) && near(loudness.mono[key], audio.loudness.mono[key])));

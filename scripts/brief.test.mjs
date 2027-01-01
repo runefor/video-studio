@@ -78,3 +78,41 @@ test('quoted copy and dates stay intact and explicit shape wins over platform', 
   assert.deepEqual(planBrief('Turn "Meet at 10:30." into a 10-second vertical reel.').scenes,
     [{title: 'Meet at 10:30.', frames: 300}]);
 });
+
+test('numbers that are facts stay in the copy and only directions set the duration and shape', () => {
+  const cases = [
+    ['10초 만에 끝나는 예약, 15초 영상으로 만들어줘', 'landscape', 15, '10초 만에 끝나는 예약'],
+    ['5분 거리 카페 소개', 'landscape', 4, '5분 거리 카페 소개'],
+    ['30분 무료 상담 이벤트', 'landscape', 4, '30분 무료 상담 이벤트'],
+    ['1:1 상담 서비스 안내 영상', 'landscape', 4, '1:1 상담 서비스 안내'],
+    ['30초간 흔들어 드세요', 'landscape', 4, '30초간 흔들어 드세요'],
+    ['15초간 카페를 보여주는 영상', 'landscape', 15, '카페'],
+    ['15초 운동화 광고 영상', 'landscape', 15, '운동화 광고'],
+    ['15초 배송 서비스 소개', 'landscape', 15, '배송 서비스 소개'],
+    ['30초 요리 영상', 'landscape', 30, '요리'],
+    ['1분 체험단 모집', 'landscape', 60, '체험단 모집'],
+    ['15초 이내로 카페 소개', 'landscape', 15, '카페 소개'],
+    ['Make a coffee ad for 30 seconds', 'landscape', 30, 'coffee ad'],
+    ['Dinner in 10 minutes', 'landscape', 4, 'Dinner in 10 minutes'],
+    ['1:1로 봄 산책', 'square', 4, '봄 산책'],
+    ['봄 산책 10초', 'landscape', 10, '봄 산책'],
+    ['15초 전시 소개', 'landscape', 15, '전시 소개'],
+    ['봄 산책, 1분', 'landscape', 60, '봄 산책'],
+    ['15초 세로 제품 소개', 'portrait', 15, '제품 소개'],
+    ['1분 회사 소개 영상', 'landscape', 60, '회사 소개'],
+    ['회사 소개 1분', 'landscape', 60, '회사 소개'],
+    ['1분 30초 회사 소개', 'landscape', 90, '회사 소개'],
+    ['30초 이내 카페 홍보 영상', 'landscape', 30, '카페 홍보'],
+    ['10초 안에 끝내는 정리법', 'landscape', 4, '10초 안에 끝내는 정리법'],
+    ['카페 소개 (1분)', 'landscape', 60, '카페 소개'],
+    ['영상 길이는 1분, 카페 소개', 'landscape', 60, '카페 소개'],
+    ['3분 카레 15초 광고', 'landscape', 15, '3분 카레 광고'],
+    ['15초 1:1 카페 소개', 'square', 15, '카페 소개'],
+    ['30-second ad for a cafe', 'landscape', 30, 'ad for a cafe'],
+    ['coffee promo 30 seconds', 'landscape', 30, 'coffee promo'],
+    ['1:1 ratio coffee ad', 'square', 4, 'coffee ad'],
+  ];
+  for (const [prompt, format, seconds, title] of cases) {
+    assert.deepEqual(planBrief(prompt), {format, style: 'cinema', fps: 30, scenes: [{title, frames: seconds * 30}]}, prompt);
+  }
+});

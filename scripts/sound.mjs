@@ -8,8 +8,8 @@ import { resolveModelLayer } from "../src/hero3d/scene-presets.mjs";
 import { PlanError } from "../src/prompt/scene-schema.mjs";
 import { resolveLocalAsset } from "./local-assets.mjs";
 import { loadProject } from "./projects.mjs";
-import { projectEngine, verifyMp4Profile, verifyVideoExport } from "./render-preflight.mjs";
-import { checkLoudness, measureLoudness, portablePath, recordFile, soundKitIdentity, verifyRecord, writeRecord } from "./render-record.mjs";
+import { projectEngine, verifyMp4Profile, unverifiedPath, verifyVideoExport } from "./render-preflight.mjs";
+import { checkLoudness, hashProjectInputs, measureLoudness, portablePath, recordFile, soundKitIdentity, verifyRecord, writeRecord } from "./render-record.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const skill = join(root, ".agents", "skills", "sound-effects");
@@ -48,6 +48,7 @@ export function soundProject(project, options = {}) {
   if (base.status !== "verified") {
     throw new PlanError("STALE_RENDER", `Run studio render ${slug} --engine ${engine} first; its record is ${base.errors.map(error => error.code).join(", ")}.`);
   }
+  const inputs = hashProjectInputs(project, plan);
   const music = options.music ?? plan.music;
   if (music && !options["music-license"]) {
     throw new PlanError("UNKNOWN_LICENSE", `The music track ${music} has no confirmed licence. Check its source, then pass --music-source "<track, artist, link>" and --music-license "<licence>".`);
@@ -79,7 +80,7 @@ export function soundProject(project, options = {}) {
       throw new PlanError("UNKNOWN_LICENSE", `Swap these sounds before publishing: ${[...result.unknown_licences, ...result.use_case_conflicts].join("; ")}`);
     }
     const staged = join(stage, "after.mp4");
-    verifyVideoExport(staged, metadata);
+    verifyVideoExport(staged, metadata, {keepAs: unverifiedPath(join(out, `${engine}-sound.mp4`))});
     verifyMp4Profile(staged, {container: "mp4", codec: "h264", pixelFormat: "yuv420p", audio: "aac"});
     // Measured again here, on the exact file that will be published.
     const loudness = measureLoudness(staged);
@@ -93,7 +94,7 @@ export function soundProject(project, options = {}) {
     if (existsSync(folder)) renameSync(folder, previous);
     renameSync(stage, folder);
     rmSync(previous, {recursive: true, force: true});
-    const record = writeRecord({output: target, project, plan, engine, stage: "sound", loudness, command,
+    const record = writeRecord({output: target, project, plan, engine, stage: "sound", loudness, command, inputs,
       extraInputs: [{role: "render", file: video},
         ...(options.music ? [{role: "asset", file: join("public", slug, options.music)}] : []),
         ...(swaps ? [{role: "swaps", file: swaps}] : []),

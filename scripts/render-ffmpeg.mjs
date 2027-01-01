@@ -1,14 +1,16 @@
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { constants, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { dirname, join, resolve } from "node:path";
 
 import { cameraEase, cameraPose } from "../src/prompt/camera.mjs";
 import { effectSeed, random, scanSpacing } from "../src/effects/cinematic.mjs";
 import { effectParameters } from "../src/prompt/techniques.mjs";
 import { validateCopy, validatePlan } from "../src/prompt/plan.mjs";
+import { PlanError } from "../src/prompt/scene-schema.mjs";
 import { checkLocalAssets } from "./local-assets.mjs";
-import { preflightRender, verifyMp4Profile, verifyVideoExport } from "./render-preflight.mjs";
+import { preflightRender, verifyMp4Profile, unverifiedPath, verifyVideoExport } from "./render-preflight.mjs";
 import { captionLayout, sceneTextLayout, textStyles } from "./render-ffmpeg-text.mjs";
 import { loadSequenceAsset } from "./sequence-assets.mjs";
 
@@ -29,11 +31,15 @@ export function rendererFingerprint() {
   return hash.update(process.env.VIDEO_STUDIO_FONT ?? "").digest("hex");
 }
 
-function ffmpeg(cwd, args) {
+// A stalled FFmpeg must end in an error. SIGKILL also stops one that ignores SIGTERM.
+function ffmpeg(cwd, args, frames) {
+  // ponytail: fixed allowance per frame, watch FFmpeg progress if a real render needs longer
+  const timeout = 600_000 + frames * 2_000;
   const run = spawnSync("ffmpeg", ["-nostdin", "-hide_banner", "-loglevel", "error", "-y", ...args], {
-    cwd, encoding: "utf8", maxBuffer: 4 * 1024 * 1024,
+    cwd, encoding: "utf8", maxBuffer: 4 * 1024 * 1024, timeout, killSignal: "SIGKILL",
   });
   if (run.error?.code === "ENOENT") throw new Error("Install FFmpeg with drawtext, libx264 and AAC support.");
+  if (run.error?.code === "ETIMEDOUT") throw new Error(`FFmpeg did not finish within ${Math.round(timeout / 60_000)} minutes.`);
   if (run.error) throw run.error;
   if (run.status !== 0) throw new Error(`FFmpeg failed: ${run.stderr.trim() || run.signal}`);
 }
@@ -216,16 +222,86 @@ function effectFilter(effect, i, plan, sceneFrames, w, h) {
   }
 }
 
+// drawtext has no fallback font and draws a crossed box for a character its font lacks.
+function checkGlyphs(cwd, plan, copy, fonts) {
+  const missing = new Set();
+  const lookups = new Map();
+  const check = (font, text) => {
+    if (!text || !font.startsWith("fontfile=")) return;
+    if (!lookups.has(font)) lookups.set(font, glyphLookup(join(cwd, font.slice(9))));
+    const has = lookups.get(font);
+    // Line wrapping turns every space into a plain one. HarfBuzz composes decomposed Hangul and drops invisible joiners.
+    for (const character of has ? text.normalize("NFC") : "") {
+      if (!/[\s\p{Cc}\p{Default_Ignorable_Code_Point}]/u.test(character) && !has(character)) missing.add(character);
+    }
+  };
+  for (const scene of plan.scenes) {
+    check(textStyles[plan.style].serif ? fonts.serif : fonts.sans, copy[scene.title]);
+    for (const key of [scene.body, ...(scene.captions ?? []).map(cue => cue.key)]) check(fonts.sans, copy[key]);
+  }
+  if (missing.size) {
+    const characters = [...missing];
+    throw new PlanError("MISSING_GLYPH", `The font cannot draw ${characters.join(" ")}. Set VIDEO_STUDIO_FONT to a font file that has these characters, or change them in copy.md.`,
+      {characters});
+  }
+}
+
+// Undefined when the font cannot be read, for example a .ttc collection or a checkout without npm packages.
+function glyphLookup(file) {
+  try {
+    const {parse} = createRequire(import.meta.url)("opentype.js");
+    const data = readFileSync(file);
+    const font = parse(data.buffer.slice(data.byteOffset, data.byteOffset + data.length));
+    return character => font.charToGlyphIndex(character) > 0;
+  } catch {
+    return undefined;
+  }
+}
+
+function probeClip(file) {
+  const {stdout} = spawnSync("ffprobe", ["-v", "error", "-protocol_whitelist", "file,pipe", "-select_streams", "v:0", "-show_entries",
+    "format=format_name:stream=width,height,pix_fmt,color_space,color_transfer,color_primaries", "-of", "json", file], {encoding: "utf8", timeout: 30_000});
+  const {format, streams} = JSON.parse(stdout || "{}");
+  return {format: format?.format_name, ...streams?.[0]};
+}
+
+// Segments are joined without re-encoding, so each one needs the same range and matrix.
+const rec709 = "scale=out_color_matrix=bt709:out_range=tv,format=yuv420p,setparams=range=tv:color_primaries=bt709:color_trc=bt709:colorspace=bt709";
+// ponytail: HDR and wide-gamut clips keep their own colours and tags, convert them when mixing them with SDR scenes matters
+const keepColor = "scale=out_range=tv,format=yuv420p";
+const keepsColor = clip => ["smpte2084", "arib-std-b67"].includes(clip?.color_transfer) || ["bt2020", "smpte432", "smpte431"].includes(clip?.color_primaries);
+// Players read untagged HD as BT.709 while FFmpeg assumes BT.601.
+const isUntaggedHd = clip => /^(?:yuv|nv|p0)/.test(clip?.pix_fmt ?? "") && [undefined, "unknown"].includes(clip.color_space) &&
+  (clip.width >= 1280 || clip.height > 576);
+
+// Looping an MPEG-TS (MTS, M2TS, TS) or AVI clip with B-frames never ends in FFmpeg, so loop a copy in Matroska.
+function loopableVideo(cwd, file, format, index, scene, fps) {
+  if (!["mpegts", "avi"].includes(format)) return file;
+  const copy = `clip-${index}.mkv`;
+  // One spare second keeps every frame a scene shorter than the clip needs.
+  const remux = codec => ffmpeg(cwd, ["-protocol_whitelist", "file,pipe", "-i", file, "-map", "0:v:0",
+    ...codec, "-t", String(scene.frames / fps + 1), copy], scene.frames);
+  try {
+    remux(["-c", "copy"]);
+  } catch {
+    // Matroska refuses packets without timestamps (AVI has none for B-frames). Decode those as a plain render would:
+    // genpts would misplace frames, and without the plan rate FFmpeg may guess half of it.
+    remux(["-vf", `fps=${fps}`, "-c:v", "libx264", "-preset", "veryfast", "-crf", "10"]);
+  }
+  return copy;
+}
+
 function sceneVideo({ cwd, scene, plan, copy, assetsDir, w, h, index, fonts, showText, logo, frames, skip, png }) {
   const { ink, accent, serif } = textStyles[plan.style];
   const visual = scene.image || scene.video || scene.sequence;
   const cover = [`scale=${w}:${h}:force_original_aspect_ratio=increase`, `crop=${w}:${h}`];
-  let input, filters;
+  let input, filters, clip;
   if (scene.sequence) {
     const seq = loadSequenceAsset({
       sequence: scene.sequence,
       verification: scene.verification,
       requiredFrames: scene.frames,
+      fps: plan.fps,
       label: `${scene.id ?? `Scene ${index + 1}`} background`,
     }, assetsDir, plan.slug);
     const pattern = stageSequenceFrames(cwd, `seq-bg-${index}`, seq.frames);
@@ -233,12 +309,14 @@ function sceneVideo({ cwd, scene, plan, copy, assetsDir, w, h, index, fonts, sho
     filters = [`fps=${plan.fps}`, ...cover];
   } else if (visual) {
     const file = join(assetsDir, visual);
-    input = scene.image ? stillInput(file) : ["-stream_loop", "-1", "-protocol_whitelist", "file,pipe", "-i", file];
+    if (scene.video) clip = probeClip(file);
+    input = scene.image ? stillInput(file) : ["-stream_loop", "-1", "-protocol_whitelist", "file,pipe",
+      "-i", loopableVideo(cwd, file, clip.format, index, scene, plan.fps)];
     // Loop a decoded still, including images in containers (HEIF/AVIF). Looping
     // the input demuxer instead can spin forever on an ordinary single JPEG.
     filters = scene.image
       ? ["trim=end_frame=1", ...cover, "loop=loop=-1:size=1:start=0", `settb=1/${plan.fps}`, "setpts=N", `fps=${plan.fps}`]
-      : [`fps=${plan.fps}`, ...cover];
+      : [...(isUntaggedHd(clip) ? ["setparams=colorspace=bt709"] : []), `fps=${plan.fps}`, ...cover];
   } else {
     makePlate(cwd, plan.style, even(w * 0.5), even(h * 0.5), index);
     input = ["-framerate", String(plan.fps), "-loop", "1", "-i", "backdrop.ppm"];
@@ -274,6 +352,7 @@ function sceneVideo({ cwd, scene, plan, copy, assetsDir, w, h, index, fonts, sho
           sequence: layer.sequence,
           verification: layer.verification,
           requiredFrames: end - start,
+          fps: plan.fps,
           isOverlay: true,
           opacity,
           label: `Overlay ${layer.id}`,
@@ -324,9 +403,10 @@ function sceneVideo({ cwd, scene, plan, copy, assetsDir, w, h, index, fonts, sho
   // Drop leading frames only after every scene-clock expression has been evaluated.
   if (skip) filters.push(`trim=start_frame=${skip}`, "setpts=PTS-STARTPTS");
   const segment = `scene-${index}.${png ? "mov" : "mp4"}`;
+  const color = png ? [] : [keepsColor(clip) ? keepColor : rec709];
   let stream;
   if (!hasOverlays && !logo) {
-    stream = ["-map", "0:v:0", "-vf", filters.join(",")];
+    stream = ["-map", "0:v:0", "-vf", [...filters, ...color].join(",")];
   } else {
     if (logo) {
       const box = logoBox(w, h);
@@ -334,16 +414,16 @@ function sceneVideo({ cwd, scene, plan, copy, assetsDir, w, h, index, fonts, sho
       input.push(...stillInput(join(assetsDir, logo)));
       graphChains.push(`[${currentPad}]${filters.join(",")}[base]`);
       graphChains.push(`[${logoInputId}:v:0]scale=${box.width}:${box.height}:force_original_aspect_ratio=decrease[logo]`);
-      graphChains.push(`[base][logo]overlay=x=${box.x}:y=${box.y}:repeatlast=1:format=gbrp[out]`);
+      graphChains.push(`[base][logo]overlay=x=${box.x}:y=${box.y}:repeatlast=1:format=gbrp${color.map(filter => `,${filter}`).join("")}[out]`);
     } else {
-      graphChains.push(`[${currentPad}]${filters.join(",")}[out]`);
+      graphChains.push(`[${currentPad}]${[...filters, ...color].join(",")}[out]`);
     }
     stream = ["-filter_complex_threads", "2", "-filter_complex", graphChains.join(";"), "-map", "[out]"];
   }
   // A PNG delivery stays lossless RGB with one timescale tick per frame.
   const encode = png ? ["-c:v", "png", "-pix_fmt", "rgb24", "-video_track_timescale", String(plan.fps)]
     : ["-c:v", "libx264", "-threads", "2", "-preset", "veryfast", "-crf", "19", "-pix_fmt", "yuv420p", "-bf", "0", "-video_track_timescale", "90000"];
-  ffmpeg(cwd, ["-filter_threads", "2", ...input, ...stream, "-an", "-frames:v", String(frames), ...encode, segment]);
+  ffmpeg(cwd, ["-filter_threads", "2", ...input, ...stream, "-an", "-frames:v", String(frames), ...encode, segment], frames);
   return segment;
 }
 
@@ -368,6 +448,7 @@ export function renderFFmpeg({ plan, copy, assetsDir, output, scale = 1, showTex
   try {
     const needsFonts = showText && plan.scenes.some(scene => scene.title || scene.body || scene.captions?.length);
     const fonts = needsFonts ? { serif: stageFont(cwd, "serif"), sans: stageFont(cwd, "sans") } : null;
+    if (fonts) checkGlyphs(cwd, plan, copy, fonts);
     const entries = [];
     let remaining = renderedFrames, skip = startFrame;
     for (const [i, scene] of plan.scenes.entries()) {
@@ -403,11 +484,11 @@ export function renderFFmpeg({ plan, copy, assetsDir, output, scale = 1, showTex
         "-map", "0:v:0", "-map", "[audio]", "-c:a", "aac", "-b:a", "192k");
     }
     const result = join(cwd, `result.${png ? "mov" : "mp4"}`);
-    ffmpeg(cwd, [...args, "-c:v", "copy", ...(png ? ["-video_track_timescale", String(plan.fps)] : []), "-movflags", "+faststart", result]);
+    ffmpeg(cwd, [...args, "-c:v", "copy", ...(png ? ["-video_track_timescale", String(plan.fps)] : []), "-movflags", "+faststart", result], renderedFrames);
     if (requested || plan.requirements?.output || plan.narrationSync) {
       verifyMp4Profile(result, profile, {audioSeconds: plan.narrationSync ? duration : undefined});
     }
-    if (plan.narrationSync) verifyVideoExport(result, {width: w, height: h, fps: plan.fps, durationInFrames: renderedFrames});
+    if (plan.narrationSync) verifyVideoExport(result, {width: w, height: h, fps: plan.fps, durationInFrames: renderedFrames}, {keepAs: scale === 1 ? unverifiedPath(target) : undefined});
     renameSync(result, target);
     return target;
   } finally {

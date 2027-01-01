@@ -9,6 +9,7 @@ import { crc32, deflateSync } from "node:zlib";
 import { editingProfile } from "../src/prompt/render-contract.mjs";
 import { formatCopyTable } from "../src/shared/copy-table.mjs";
 import { choose, createChoices } from "./choices.mjs";
+import { deliver } from "./deliver.mjs";
 import { repairProject } from "./repair.mjs";
 import { undoPlan } from "./history.mjs";
 import { receiveMotionResult } from "./motion-result.mjs";
@@ -57,7 +58,7 @@ function makeSolidPng(width, height, [r, g, b, a]) {
   ]);
 }
 
-function makeMotionSource(dir, colors, {rgba = false, width = 16, height = 16, fps = "25/1"} = {}) {
+function makeMotionSource(dir, colors, {rgba = false, width = 16, height = 16, fps = 25} = {}) {
   mkdirSync(join(dir, "frames"), {recursive: true});
   const profile = rgba ? "png-sequence-rgba/1" : "png-sequence-rgb/1";
   const frames = colors.map((color, index) => {
@@ -85,7 +86,7 @@ function makeMotionSource(dir, colors, {rgba = false, width = 16, height = 16, f
         color: {matrix: "gbr", range: "full", primaries: "unspecified", transfer: "unspecified"},
         audio: {mode: "none", streams: 0},
       },
-      timing: {fps, timeBase: "1/25", frameCount: frames.length, durationTicks: String(frames.length)},
+      timing: {fps: `${fps}/1`, timeBase: `1/${fps}`, frameCount: frames.length, durationTicks: String(frames.length)},
       frames,
     },
   };
@@ -135,6 +136,7 @@ test("receive-motion -> place-sequence pins verification/1, catches tampering an
     sequence: updated.scenes[0].sequence,
     verification: updated.scenes[0].verification,
     requiredFrames: 3,
+    fps: 25,
   }, join(cwd, "public", slug), slug), {code: "FRAME_INTEGRITY_MISMATCH"});
   writeFileSync(frame1, cleanBytes);
 
@@ -264,6 +266,35 @@ function sequenceFixture(t, scenes) {
 const background = {id: "scene-1", kind: "sequence", sequence: "blue", frames: 4};
 const red = {id: "red-layer", kind: "overlay", sequence: "red"};
 
+test("a verified sequence at another frame rate is refused at placement, render and repair", async t => {
+  const card = {id: "scene-1", kind: "card", frames: 4, title: "s1"};
+  const {project, plan, assetsDir, cwd} = sequenceFixture(t, [card]);
+  const place = (source, options) => placeSequence(project, 1, `${source}/bundle/frames`, options);
+  for (const [name, fps] of [["fast", 60], ["match", 25]]) {
+    const source = join(cwd, `motion-${name}`);
+    makeMotionSource(source, Array(150).fill([255, 0, 0, 200]), {rgba: true, fps});
+    await receiveMotionResult(source, join(assetsDir, name));
+  }
+
+  for (const options of [{}, {overlay: true}]) {
+    assert.throws(() => place("fast", options),
+      {code: "SEQUENCE_FPS_MISMATCH", message: /60\/1 fps but the plan is 25 fps/});
+  }
+  assert.deepEqual(JSON.parse(readFileSync(project.file)), plan);
+
+  // A plan saved before this check, or edited by hand, fails before rendering.
+  const verification = {path: "fast/verification.json", ...blob(readFileSync(join(assetsDir, "fast/verification.json")))};
+  delete verification.bytes;
+  const saved = {...plan, scenes: [{id: "scene-1", kind: "sequence", sequence: "fast/bundle/frames", verification, frames: 4}]};
+  assert.throws(() => renderFFmpeg({plan: saved, copy: {}, assetsDir, output: join(cwd, "out.mp4")}), {code: "SEQUENCE_FPS_MISMATCH"});
+
+  place("match");
+  place("match", {overlay: true, from: "0", to: "0.16"});
+  // Repair checks the longer scene against the same plan rate.
+  const {applied} = repairProject(project, {dryRun: true});
+  assert.deepEqual(applied.map(action => action.code), ["extend-scene"]);
+});
+
 test("sequence previews remain selectable until a source frame changes", {skip: !hasFfmpeg}, async t => {
   const {project, assetsDir} = sequenceFixture(t, [{...background, layers: [red]}]);
   const {id} = createChoices(project);
@@ -331,4 +362,23 @@ test("repair skips short sequences and open overlays but extends scenes with fix
     const scenes = JSON.parse(readFileSync(project.file)).scenes;
     assert.deepEqual(scenes.map(s => s.frames), [4, 4, dryRun ? 4 : result.applied[0].toFrames]);
   }
+});
+
+test("render-result delivery refuses too many input files before rendering", {skip: !hasFfmpeg}, async t => {
+  const cwd = mkdtempSync(join(tmpdir(), "studio-seq-limit-"));
+  const previous = process.cwd();
+  t.after(() => { process.chdir(previous); rmSync(cwd, {recursive: true, force: true}); });
+  const slug = "video-01", frames = 751;
+  mkdirSync(join(cwd, "private", slug), {recursive: true});
+  for (const [name, color] of [["back", [10, 20, 30]], ["over", [10, 20, 30, 128]]]) {
+    mkdirSync(join(cwd, "public", slug, name), {recursive: true});
+    const png = makeSolidPng(8, 8, color);
+    for (let i = 0; i < frames; i++) writeFileSync(join(cwd, "public", slug, name, `${String(i).padStart(4, "0")}.png`), png);
+  }
+  writeFileSync(join(cwd, "public", slug, "copy.md"), formatCopyTable({t: "제목"}));
+  const file = join(cwd, "private", slug, "video.json");
+  writeFileSync(file, JSON.stringify({schemaVersion: 1, seed: 0, slug, engine: "ffmpeg", format: "square", style: "cinema", fps: 25,
+    scenes: [{id: "scene-1", kind: "sequence", frames, sequence: "back", layers: [{id: "o", kind: "overlay", sequence: "over"}]}]}));
+  process.chdir(cwd);
+  await assert.rejects(deliver({kind: "prompt", slug, file}, {target: "render-result"}), {code: "RESOURCE_LIMIT", details: {assets: 1502, limit: 1500}});
 });

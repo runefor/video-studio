@@ -43,6 +43,11 @@ test("folder brief produces two choices, selected full movie, revision and mobil
   await assert.rejects(run("choose", slug, "A", "--id", id), /바뀌었/);
   assert.deepEqual(await read(planFile), edited);
   assert.deepEqual(await readFile(join(cwd, movie)), rendered);
+  // A requested technique is kept: no A/B step may replace it.
+  await assert.rejects(run("make", "문구: 새 잔", "--technique", "locked", "--choices"), /--choices/);
+  await run("make", "1초 세로 제품 소개. 문구: 새 잔", "--slug", "video-02", "--fps", "25", "--media", folder, "--technique", "locked");
+  assert.deepEqual((await read("private/video-02/video.json")).scenes.map(scene => scene.technique), ["locked"]);
+  await access(join(cwd, "out/video-02/ffmpeg.mp4"));
   await run("undo", slug);
   assert.deepEqual(await read(planFile), chosen);
 });

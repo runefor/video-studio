@@ -152,29 +152,26 @@ export function normalizePngFrame(bytes, { profile, width: expectedWidth, height
   if (!wantRgba && profile !== "png-sequence-rgb/1") {
     throw new PlanError("UNSUPPORTED_PROFILE", `Unsupported PNG sequence profile: ${profile}`);
   }
-  const { width, height, colorType, pixels } = decodePngPixels(bytes, label);
+  const { width, height, colorType, bpp, pixels } = decodePngPixels(bytes, label);
   if ((expectedWidth !== undefined && width !== expectedWidth) ||
       (expectedHeight !== undefined && height !== expectedHeight)) {
     throw new PlanError("PNG_PROFILE_MISMATCH",
       `PNG ${label} size ${width}x${height} does not match expected ${expectedWidth}x${expectedHeight}`,
       { width, height, expectedWidth, expectedHeight });
   }
-  if (wantRgba && colorType !== 6) {
-    throw new PlanError("MISSING_OVERLAY_ALPHA", `Profile ${profile} requires 8-bit RGBA input (${label} is RGB24)`);
-  }
-
   let nonOpaquePixelsObserved = false;
   if (wantRgba) {
     const outStride = width * 4 + 1;
     const scanlines = Buffer.allocUnsafe(height * outStride);
     for (let y = 0; y < height; y++) {
       const dstOffset = y * outStride;
-      const srcOffset = y * width * 4;
+      const srcOffset = y * width * bpp;
       scanlines[dstOffset] = 0;
       for (let x = 0; x < width; x++) {
-        const s = srcOffset + x * 4;
+        const s = srcOffset + x * bpp;
         const d = dstOffset + 1 + x * 4;
-        const a = pixels[s + 3];
+        // Chromium writes a fully opaque frame as RGB24. The sequence check still needs one transparent pixel.
+        const a = bpp === 4 ? pixels[s + 3] : 255;
         if (a < 255) nonOpaquePixelsObserved = true;
         if (a === 0) {
           scanlines[d] = 0;
