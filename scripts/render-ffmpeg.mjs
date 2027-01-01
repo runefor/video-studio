@@ -428,9 +428,9 @@ function sceneVideo({ cwd, scene, plan, copy, assetsDir, w, h, index, fonts, sho
 }
 
 // `profile` replaces the plan's MP4 output profile (e.g. editingProfile) and is always verified.
-export function renderFFmpeg({ plan, copy, assetsDir, output, scale = 1, showText = true, maxFrames, sceneOffset = 0, startFrame = 0, profile: requested }) {
+export function renderFFmpeg({ plan, copy, assetsDir, output, scale = 1, showText = true, maxFrames, sceneOffset = 0, startFrame = 0, profile: requested, allowHighRate = false, resolution }) {
   if (!Number.isFinite(scale) || scale <= 0 || scale > 1) throw new Error("scale must be in (0, 1].");
-  const metadata = validatePlan(plan);
+  const metadata = validatePlan(plan, { allowHighRate, resolution });
   const { width, height, durationInFrames } = metadata;
   const {profile: planned} = preflightRender(plan, "ffmpeg", {metadata});
   const profile = requested ?? planned;

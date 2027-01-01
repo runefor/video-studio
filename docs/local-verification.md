@@ -154,7 +154,24 @@ Measured on GitHub-hosted runners in December 2026 (wall time per job, before �
 | `verify <slug> [--engine <engine>] [--json]` | Re-hashes the inputs and output of each record for that engine, re-probes the output and re-identifies the tools. Reports `verified`, or `rejected` with `STALE_INPUT`, `OUTPUT_CHANGED`, `TOOL_MISMATCH`, `MISSING_RECORD` or `INVALID_RECORD` and exit status 1. |
 | `deliver <slug> --target editing [--engine ffmpeg\|hyperframes] [--out <dir>] [--no-verify]` | Renders a silent 25 fps FFmpeg or HyperFrames plan of at most 1500 frames as an `editing.external-asset/1` bundle: exactly `asset.json` and `asset.mov` (lossless PNG RGB24 in MOV; HyperFrames captures PNG frames and remuxes via `ffmpeg -c:v copy` without re-encoding), in a new `--out` directory (default `out/<slug>/delivery/`). Editing's `motion verify-asset` must pass before publication unless `--no-verify` is set. See [Video Editing hand-off](architecture.md#video-editing-hand-off). |
 | `deliver <slug> --target render-result [--engine ffmpeg\|hyperframes] [--profile png-sequence-rgb/1\|png-sequence-rgba/1] [--derive-mov] [--out <dir>]` | Renders a silent plan of at most 1500 frames as a schema-validated `render-result/1` sequence bundle (`render-result.json` and 0-based 3-chunk canonical PNGs under `frames/`), defaulting to `out/<slug>/render-result/`. `png-sequence-rgba/1` requires `--engine hyperframes`, strips composition/preset opaque backgrounds, and enforces at least one transparent pixel (`MISSING_OVERLAY_ALPHA` otherwise). `--derive-mov` adds `movie.mov` (`-c:v copy`) and `derivation.json` (`derivation/1`). |
+| `render-segmented <slug> [--fps 25\|30\|60] [--width <px> --height <px> \| --4k] [--mode native\|fps-convert\|interpolate] [--interpolator mci\|blend\|<tool>] [--upscale none\|lanczos\|bicubic] [--max-segment-frames <N>] [--max-segment-mb <MiB>] [--no-resplit] [--compare-modes] [--out <dir>] [--json]` | Partitions a project along an exact rational global clock without weakening single-sequence `render-result/1` limits (`<= 517` frames per segment at `3840×2160`), verifies every segment via `receiveMotionResult()`, runs explicit shot-isolated transforms, and writes `output.mp4`, `lineage.json` (`studio.segmented-lineage/1`, `losslessPacketCopy: false`) and `qa-report.json` / `QA.md` (`studio.segmented-qa/1`). |
 
 The plan stores caption keys and `public/<slug>/copy.md` contains the text. Keep both and any local media or output out of Git. Prompt exports support 25 and 30 fps. Use the qualified 25 fps path and include an audio track for Shotcut handoff. A successful 30 fps Studio export does not qualify a Shotcut target. The `deliver` asset intake is a separate, video-only path.
 
 `STUDIO_VERIFY_EDITING=1` with `VIDEO_EDITING_HOME` set runs the opt-in check in [deliver.test.mjs](../scripts/deliver.test.mjs). Editing's real `verify-asset` accepts a fresh bundle and rejects a tampered copy.
+
+### Optional segmented 4K60 render verification
+
+`STUDIO_VERIFY_4K60=1 node --test scripts/segmented-render.test.mjs` runs a real 540-frame (`9.0 s`, `3840×2160 @ 60/1`) two-shot synthetic render with 48 kHz stereo audio. Because Shot 0 spans 520 frames (over the 517-frame 4K pixel cap), it splits into three verified `render-result/1` segments (`[517, 3, 20]`).
+
+Measured on 2027-01-01 (Ubuntu 24.04 x64, 4 vCPU, 15 GiB RAM, no hardware GPU, Node.js `v22.23.5`, FFmpeg `6.1.1-3ubuntu5`):
+
+| Metric | Observed value |
+| --- | --- |
+| Verified segments | `[517, 3, 20]` (3 `render-result/1` bundles) |
+| Decoded frames / max PTS error | `540` / `0` frames |
+| Audio drift | `0` s (`48000` Hz stereo AAC) |
+| Cut boundary (`frame 519 → 520`) | `shotDelta: 150.33`, `alphaPrev: 0`, `alphaNext: 1` (`ok`) |
+| Wall time | `96.24 s` (`96239` ms) |
+| Peak Node RSS / disk written | `160.2 MiB` (`168001536` B) / `15.57 MiB` (`16327397` B) |
+| GPU / external AI interpolators | `unverified` (CPU FFmpeg path; no RIFE/GPU tested) |

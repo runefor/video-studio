@@ -325,6 +325,14 @@ The shared producer receipts and standalone cross-repository result delivery rem
 
 Success means the bytes satisfy Editing's intake profile or the common `render-result/1` schema. Placing an `editing.external-asset/1` bundle in a Shotcut timeline is a separate, qualified step on the Editing side.
 
+## Segmented 4K/60fps rendering
+
+`npm run studio -- render-segmented <slug> [--fps 25|30|60] [--width <px> --height <px> | --4k] [--mode native|fps-convert|interpolate] [--interpolator mci|blend|<tool>] [--upscale none|lanczos|bicubic] [--max-segment-frames <N>] [--max-segment-mb <MiB>] [--no-resplit] [--compare-modes] [--out <dir>] [--json]` renders long or high-resolution timelines without weakening single-sequence `render-result/1` limits (`<= 1500` frames, `<= 4 GiPx`, `<= 80 MiB` per frame, `<= 2048 MiB` per sequence — at `3840×2160`, at most `517` frames per segment).
+
+- **Global rational timeline.** Source cut frames are mapped to the target clock with exact `BigInt` ceiling division (`ceil(sourceFrame * dIn * nOut / (nIn * dOut))`), avoiding per-shot rounding drift. For example, 10 shots of 49 frames at `25/1` (`19.6 s`) map to `1176` frames at `60/1` with exact cut indices `[0, 118, 236, 353, 471, 588, 706, 824, 941, 1059, 1176]`, and a cue at `25/1` frame `50` (`2.000 s`) maps to `60/1` frame `120`.
+- **Budgeting and dynamic byte re-splitting.** Segments never cross editorial shot cuts. When a captured segment's canonical PNG bytes exceed the byte budget, it is re-split into contiguous sub-segments unless `--no-resplit` is set (`SEQUENCE_TOO_LARGE`). Every segment (and source shot in transform modes) is validated through unmodified `receiveMotionResult()`.
+- **Explicit transforms and honest lineage.** `native` renders on the remapped output clock (refusing mismatched pinned sequences with `SEQUENCE_FPS_MISMATCH`). `fps-convert` and `interpolate` (`mci` bidirectional `minterpolate` or `blend`, with no silent fallback for missing external tools) operate on isolated single shots (never blending across cuts) and require explicit `--upscale lanczos|bicubic` whenever dimensions change. Outputs record `lineage.json` (`studio.segmented-lineage/1`, `losslessPacketCopy: false`) and `qa-report.json` / `QA.md` (`studio.segmented-qa/1`), including decoded frame/PTS/audio checks and cut-boundary checks (`CROSS_CUT_GHOSTING`, `SEQUENCE_CONTINUITY_MISMATCH`). Re-encoded or transformed outputs are never emitted as `derivation/1` `png-packet-copy`, and existing `validatePlan` (25/30 fps default) and `deliver --target editing` (25 fps) boundaries remain unchanged.
+
 ## Add a native project
 
 Use a neutral slug and the engine layout in [AGENTS.md](../AGENTS.md). HyperFrames uses a seekable HTML timeline. Store the caption table and project media locally.
