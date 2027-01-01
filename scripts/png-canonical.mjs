@@ -326,16 +326,22 @@ export function normalizeCapturedSequence({
 
 // Lossless packet-copy muxing (derivation/1 `png-packet-copy`): never re-encodes pixels.
 export function muxPngSequenceToMov({ framesDir, frameCount, fps, outputMov }) {
+  const fpsStr = typeof fps === "number" ? `${fps}/1` : String(fps);
+  const match = /^([1-9][0-9]{0,8})\/([1-9][0-9]{0,8})$/.exec(fpsStr);
+  if (!match) {
+    throw new PlanError("INVALID_TIMING", `Expected positive integer or rational FPS, got ${JSON.stringify(fps)}`);
+  }
+  const timescale = match[1];
   const args = [
     "-nostdin", "-hide_banner", "-loglevel", "error", "-y",
-    "-framerate", String(fps),
+    "-framerate", fpsStr,
     "-start_number", "0",
     "-protocol_whitelist", "file,pipe",
     "-i", "frame-%06d.png",
     "-frames:v", String(frameCount),
     "-an",
     "-c:v", "copy",
-    "-video_track_timescale", String(fps),
+    "-video_track_timescale", timescale,
     "-movflags", "+faststart",
     outputMov,
   ];

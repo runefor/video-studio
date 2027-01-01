@@ -25,13 +25,17 @@ const usage = `npm run studio -- make "프롬프트" [--engine ffmpeg|hyperframe
                         [--use-case <게시처>] [--swaps <swaps.json>] [--allow-download]
                   verify <slug> [--engine <engine>] [--json]
                   receive-motion <Motion 결과 폴더> --out <새 폴더>
+                  render-motion <manifest.json> --out <새 폴더> [--profile png-sequence-rgba/1|png-sequence-rgb/1]
+                                [--job-id <id>] [--concurrency <1..16>] [--derive-mov]
+                                [--verify-editing] [--editing-policy strict-handoff/1|media-inspection/1] [--json]
                   place-sequence <slug> <장면 번호> <시퀀스 폴더> [--verification <verification.json> | --no-verification]
                                  [--overlay [--id <ID>] [--from <초>] [--to <초>] [--opacity <0~1>]] [--json]
                   techniques [--engine <engine>]
                   preflight <slug> [--engine <engine>] [--json] | migrate <slug>
                   list | preview <slug> [--engine <engine>] | render <slug> [engine options]
                   deliver <slug> --target editing|render-result [--engine ffmpeg|hyperframes]
-                          [--profile png-sequence-rgb/1|png-sequence-rgba/1] [--derive-mov] [--out <폴더>] [--no-verify]
+                          [--profile png-sequence-rgb/1|png-sequence-rgba/1] [--derive-mov]
+                          [--verify-editing] [--editing-policy strict-handoff/1|media-inspection/1] [--out <폴더>] [--no-verify]
                   render-segmented <slug> [--fps 25|30|60] [--width <px> --height <px> | --4k]
                           [--mode native|fps-convert|interpolate] [--interpolator mci|blend|<tool>]
                           [--upscale none|lanczos|bicubic] [--max-segment-frames <N>] [--max-segment-mb <MiB>]
@@ -70,6 +74,26 @@ async function main([command, ...args]) {
     if (positionals.length !== 1 || !values.out?.trim()) throw new Error(usage);
     const {receiveMotionResult} = await import("./motion-result.mjs");
     return console.log(await receiveMotionResult(positionals[0], values.out));
+  }
+  if (command === "render-motion") {
+    const {positionals, values} = parseArgs({args, allowPositionals: true, options: {
+      out: string, profile: string, "job-id": string, concurrency: string,
+      "derive-mov": {type: "boolean"}, "verify-editing": {type: "boolean"},
+      "editing-policy": string, json: {type: "boolean"},
+    }});
+    if (positionals.length !== 1 || !values.out?.trim()) throw new Error(usage);
+    const {renderMotionProject} = await import("./motion-cli.mjs");
+    const result = await renderMotionProject({
+      manifestPath: positionals[0],
+      outDir: values.out,
+      profile: values.profile,
+      jobId: values["job-id"],
+      concurrency: values.concurrency !== undefined ? Number(values.concurrency) : undefined,
+      deriveMov: Boolean(values["derive-mov"]),
+      verifyEditing: Boolean(values["verify-editing"]),
+      editingPolicy: values["editing-policy"],
+    });
+    return console.log(JSON.stringify(result, null, 2));
   }
   if (command === "place-sequence") {
     const {positionals, values} = parseArgs({args, allowPositionals: true, options: {
@@ -268,12 +292,18 @@ async function main([command, ...args]) {
   }
   if (command === "deliver") {
     const {values, positionals} = parseArgs({args, allowPositionals: true, options: {
-      target: string, engine: string, profile: string, "derive-mov": {type: "boolean"}, out: string, "no-verify": {type: "boolean"},
+      target: string, engine: string, profile: string, "derive-mov": {type: "boolean"},
+      "verify-editing": {type: "boolean"}, "editing-policy": string,
+      out: string, "no-verify": {type: "boolean"},
     }});
     if (positionals.length !== 1 || !values.target) throw new Error(usage);
     const {deliver} = await import("./deliver.mjs");
     const result = await deliver(findProject(positionals[0]), {
-      ...values, deriveMov: Boolean(values["derive-mov"]), verify: !values["no-verify"],
+      ...values,
+      deriveMov: Boolean(values["derive-mov"]),
+      verifyEditing: Boolean(values["verify-editing"]),
+      editingPolicy: values["editing-policy"],
+      verify: !values["no-verify"],
     });
     if (values.target === "editing" && !result.verified) {
       console.error("unverified: Editing verify-asset was skipped (--no-verify)");
@@ -354,7 +384,7 @@ async function main([command, ...args]) {
 }
 main(process.argv.slice(2)).catch(error => {
   const missingPackage = error.code === "MODULE_NOT_FOUND" || (error.code === "ENOENT" && error.path?.includes("node_modules"));
-  if (["preflight", "narrate", "repair", "place-sequence", "render-segmented"].includes(process.argv[2]) && process.argv.includes("--json", 3)) {
+  if (["preflight", "narrate", "repair", "place-sequence", "render-segmented", "render-motion"].includes(process.argv[2]) && process.argv.includes("--json", 3)) {
     const fallbackCode = process.argv[2] === "preflight" ? "PREFLIGHT_FAILED" : "COMMAND_FAILED";
     console.error(JSON.stringify({
       code: error instanceof PlanError ? error.code : fallbackCode, message: error.message, ...error.details,
