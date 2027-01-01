@@ -76,3 +76,115 @@ test("reject incomplete or inconsistent receipts and damaged frame bytes before 
   await assert.rejects(receiveMotionResult(src,out),/INVALID_PNG/);
   assert.deepEqual(await readdir(tmp),["source"]);
 });
+
+async function threeFrameFixture(t, {producerId = "motion", backend, policy, rgba = false}) {
+  const tmp = await mkdtemp(join(tmpdir(), "studio-intake-3f-"));
+  t.after(() => rm(tmp, {recursive: true, force: true}));
+  const src = join(tmp, "source"), out = join(tmp, "accepted");
+  await mkdir(join(src, "frames"), {recursive: true});
+  const width = 4, height = 2;
+  const header = Buffer.alloc(13);
+  header.writeUInt32BE(width, 0);
+  header.writeUInt32BE(height, 4);
+  header[8] = 8;
+  header[9] = rgba ? 6 : 2;
+  const bpp = rgba ? 4 : 3;
+  const frames = [];
+  const pngs = [];
+  for (let i = 0; i < 3; i++) {
+    const scanlines = Buffer.alloc((width * bpp + 1) * height);
+    for (let y = 0; y < height; y++) {
+      const row = y * (width * bpp + 1);
+      for (let x = 0; x < width; x++) {
+        const px = row + 1 + x * bpp;
+        scanlines[px] = (x === i ? 240 : 20);
+        scanlines[px + 1] = 80 + i * 40;
+        scanlines[px + 2] = 40;
+        if (rgba) scanlines[px + 3] = x === 0 ? 128 : 255;
+      }
+    }
+    const png = Buffer.concat([
+      Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
+      chunk("IHDR", header),
+      chunk("IDAT", deflateSync(scanlines)),
+      chunk("IEND", Buffer.alloc(0)),
+    ]);
+    const path = `frames/frame-${String(i).padStart(6, "0")}.png`;
+    await writeFile(join(src, path), png);
+    pngs.push({path, png});
+    frames.push({index: i, pts: String(i * 1001), duration: "1001", file: {path, ...blob(png)}});
+  }
+  const artifact = blob(Buffer.from("synthetic-artifact"));
+  const profile = rgba ? "png-sequence-rgba/1" : "png-sequence-rgb/1";
+  const isMotion = producerId === "motion";
+  const result = {
+    schema: "render-result/1", status: "complete", jobId: "ntsc-3f", attemptId: "one",
+    producer: {
+      id: producerId, version: isMotion ? "0.2.0" : "1.0.0", backend, source: {artifact},
+      distribution: {id: isMotion ? "runefor-motion" : "video-studio", kind: isMotion ? "sdk" : "producer-package", version: isMotion ? "0.2.0" : "1.0.0", artifact},
+      tools: [{id: "chromium", version: "158.0.0.0", artifact}],
+    },
+    inputs: {job: artifact, project: artifact, assets: []},
+    requested: {profile, quality: "fixed-export"},
+    readiness: {status: "all-frames-ready", readyFrameCount: 3, policy},
+    output: {
+      id: "frames", kind: "sequence",
+      media: {
+        profile, width, height, container: "png-sequence",
+        video: {codec: "png", pixelFormat: rgba ? "rgba" : "rgb24", bitDepth: 8, alpha: rgba ? "straight" : "none"},
+        color: {matrix: "gbr", range: "full", primaries: "unspecified", transfer: "unspecified"},
+        audio: {mode: "none", streams: 0},
+      },
+      timing: {fps: "30000/1001", timeBase: "1/30000", frameCount: 3, durationTicks: "3003"},
+      frames,
+    },
+  };
+  const manifest = join(src, "render-result.json");
+  await writeFile(manifest, JSON.stringify(result));
+  return {tmp, src, out, result, manifest, pngs, artifact};
+}
+
+for (const [backend, policy] of [["dom-chromium", "dom-frame-ready-v1"], ["html-chromium", "html-seek-ready-v1"]]) {
+  for (const rgba of [false, true]) {
+    test(`receive 3-frame 30000/1001 Motion ${backend} ${rgba ? "RGBA" : "RGB"} sequence`, async t => {
+      const {src, out, manifest, pngs} = await threeFrameFixture(t, {backend, policy, rgba});
+      const report = JSON.parse(await readFile(await receiveMotionResult(src, out), "utf8"));
+      assert.equal(report.verdict, "verified");
+      assert.equal(report.subjects[0].sha256, blob(await readFile(manifest)).sha256);
+      assert.deepEqual(report.observations.timing, {fps: "30000/1001", timeBase: "1/30000", frameCount: 3, durationTicks: "3003"});
+      assert.equal(report.observations.nonOpaquePixelsObserved, rgba);
+      for (const {path, png} of pngs) {
+        assert.deepEqual(await readFile(join(out, "bundle", path)), png);
+      }
+    });
+  }
+}
+
+test("reject unsupported producers, cross-paired readiness policies, bad PTS and asset/frame defects", async t => {
+  const {tmp, src, out, result, manifest, pngs, artifact} = await threeFrameFixture(t, {backend: "html-chromium", policy: "html-seek-ready-v1"});
+  const cases = [
+    [r => { r.producer.backend = "webgl-chromium"; }, /UNSUPPORTED_PRODUCER/],
+    [r => { r.producer.distribution.id = "wrong-sdk"; }, /UNSUPPORTED_PRODUCER/],
+    [r => { r.producer.distribution.kind = "producer-package"; }, /UNSUPPORTED_PRODUCER/],
+    [r => { r.producer.version = "0.1.0"; }, /UNSUPPORTED_PRODUCER/],
+    [r => { r.readiness.policy = "unknown-policy-v1"; }, /UNSUPPORTED_READINESS_POLICY/],
+    [r => { r.readiness.policy = "dom-frame-ready-v1"; }, /UNSUPPORTED_READINESS_POLICY/],
+    [r => { r.producer.backend = "dom-chromium"; r.readiness.policy = "html-seek-ready-v1"; }, /UNSUPPORTED_READINESS_POLICY/],
+    [r => { r.producer.id = "video-studio"; r.producer.version = "1.0.0"; r.producer.backend = "chromium-dom"; r.producer.distribution = {id: "video-studio", kind: "producer-package", version: "1.0.0", artifact}; r.readiness.policy = "ffmpeg-filtergraph-v1"; }, /UNSUPPORTED_READINESS_POLICY/],
+    [r => { r.output.frames[1].pts = "1002"; }, /INVALID_TIMING/],
+    [r => { r.inputs.assets = [{id: "a1", role: "html", file: {path: "scene.html", ...artifact}}, {id: "a2", role: "image", file: {path: "SCENE.HTML", ...artifact}}]; }, /INVALID_ASSET_REFERENCE/],
+    [r => { r.inputs.assets = [{id: "a1", role: "html", file: {path: "con/scene.html", ...artifact}}]; }, /INVALID_ASSET_REFERENCE/],
+    [r => { r.readiness.readyFrameCount = 2; }, /INCOMPLETE_SEQUENCE/],
+  ];
+  for (const [edit, pattern] of cases) {
+    const mutated = structuredClone(result);
+    edit(mutated);
+    await writeFile(manifest, JSON.stringify(mutated));
+    await assert.rejects(receiveMotionResult(src, out), pattern);
+  }
+  await writeFile(manifest, JSON.stringify(result));
+  // Missing frame must reject before publication.
+  await rm(join(src, pngs[2].path));
+  await assert.rejects(receiveMotionResult(src, out), /ENOENT/);
+  assert.deepEqual(await readdir(tmp), ["source"]);
+});

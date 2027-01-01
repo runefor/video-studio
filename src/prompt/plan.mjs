@@ -9,12 +9,21 @@ const dimensions = {
   square: { width: 1080, height: 1080 },
 };
 
-export const validatePlan = (props) => {
+export const validatePlan = (props, { allowHighRate = false, resolution } = {}) => {
   if (!props || typeof props !== "object" || Array.isArray(props)) throw new PlanError("INVALID_PLAN", "Expected a video plan object");
   if (typeof props.slug !== "string" || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(props.slug)) throw new Error("Expected a lowercase project slug such as video-01");
   if (!Object.hasOwn(dimensions, props.format)) throw new Error("Use landscape, portrait or square for format");
   if (!["cinema", "editorial", "bold"].includes(props.style)) throw new Error("Use cinema, editorial or bold for style");
-  if (![25, 30].includes(props.fps)) throw new Error("Use 25 or 30 for fps");
+  if (allowHighRate) {
+    if (![25, 30, 60].includes(props.fps)) throw new Error("Use 25, 30 or 60 for fps");
+  } else if (![25, 30].includes(props.fps)) {
+    throw new Error("Use 25 or 30 for fps");
+  }
+  if (resolution !== undefined) {
+    const valid = resolution && typeof resolution === "object" && !Array.isArray(resolution) &&
+      [resolution.width, resolution.height].every(v => Number.isSafeInteger(v) && v >= 2 && v <= 4096 && v % 2 === 0);
+    if (!valid) throw new PlanError("INVALID_PLAN", "Resolution requires even integer width and height between 2 and 4096");
+  }
   if (!Array.isArray(props.scenes) || !props.scenes.length) throw new Error("Add at least one scene");
   const assetRules = {portable: props.schemaVersion === planVersion || process.platform === "win32"};
   checkAsset(props.logo, assetRules);
@@ -48,7 +57,8 @@ export const validatePlan = (props) => {
   });
   const durationInFrames = props.scenes.reduce((sum, scene) => sum + scene.frames, 0);
   if (!Number.isSafeInteger(durationInFrames)) throw new Error("Total frame count is too large");
-  return { ...dimensions[props.format], durationInFrames, fps: props.fps, keys };
+  const targetSize = resolution ? { width: resolution.width, height: resolution.height } : dimensions[props.format];
+  return { ...targetSize, durationInFrames, fps: props.fps, keys };
 };
 
 export const validateCopy = (props, copy) => {

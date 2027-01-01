@@ -32,6 +32,10 @@ const usage = `npm run studio -- make "프롬프트" [--engine ffmpeg|hyperframe
                   list | preview <slug> [--engine <engine>] | render <slug> [engine options]
                   deliver <slug> --target editing|render-result [--engine ffmpeg|hyperframes]
                           [--profile png-sequence-rgb/1|png-sequence-rgba/1] [--derive-mov] [--out <폴더>] [--no-verify]
+                  render-segmented <slug> [--fps 25|30|60] [--width <px> --height <px> | --4k]
+                          [--mode native|fps-convert|interpolate] [--interpolator mci|blend|<tool>]
+                          [--upscale none|lanczos|bicubic] [--max-segment-frames <N>] [--max-segment-mb <MiB>]
+                          [--no-resplit] [--compare-modes] [--out <폴더>] [--json]
                   new hyperframes <slug> [init options]`;
 const string = {type: "string"};
 const techniqueOptions = {param: {type: "string", multiple: true}, from: string, to: string};
@@ -276,6 +280,54 @@ async function main([command, ...args]) {
     }
     return console.log(JSON.stringify(result, null, 2));
   }
+  if (command === "render-segmented") {
+    const {values, positionals} = parseArgs({args, allowPositionals: true, options: {
+      fps: string, width: string, height: string, "4k": {type: "boolean"},
+      mode: string, interpolator: string, upscale: string,
+      "max-segment-frames": string, "max-segment-mb": string,
+      "no-resplit": {type: "boolean"}, "compare-modes": {type: "boolean"},
+      out: string, json: {type: "boolean"},
+    }});
+    if (positionals.length !== 1) throw new Error(usage);
+    const width = values["4k"] ? 3840 : values.width !== undefined ? Number(values.width) : undefined;
+    const height = values["4k"] ? 2160 : values.height !== undefined ? Number(values.height) : undefined;
+    const maxSegmentBytes = values["max-segment-mb"] !== undefined
+      ? Math.round(Number(values["max-segment-mb"]) * 1024 * 1024)
+      : undefined;
+    const opts = {
+      fps: values.fps !== undefined ? Number(values.fps) : undefined,
+      width,
+      height,
+      mode: values.mode,
+      interpolator: values.interpolator,
+      upscale: values.upscale,
+      maxSegmentFrames: values["max-segment-frames"] !== undefined ? Number(values["max-segment-frames"]) : undefined,
+      maxSegmentBytes,
+      allowResplit: !values["no-resplit"],
+      out: values.out,
+    };
+    const seg = await import("./segmented-render.mjs");
+    const project = findProject(positionals[0]);
+    const result = values["compare-modes"]
+      ? await seg.compareSegmentedModes(project, opts)
+      : await seg.renderSegmentedProject(project, opts);
+    if (values.json) return console.log(JSON.stringify(values["compare-modes"] ? result.summary : {
+      outDir: result.outDir,
+      output: result.output,
+      lineage: result.lineagePath,
+      qa: result.qaPath,
+      frames: result.qa.output.decodedFrames,
+      segments: result.qa.segments.length,
+      resplitCount: result.qa.resplitCount,
+      cuts: result.qa.cuts.length,
+      transformKind: result.lineage.transformKind,
+      telemetry: result.qa.telemetry,
+    }, null, 2));
+    if (values["compare-modes"]) {
+      return console.log(`${project.slug} · 모드 비교 완료 · ${result.outRoot}`);
+    }
+    return console.log(`${result.output}\n  ${result.lineagePath}\n  ${result.qaPath}\n  ${result.qa.segments.length}개 세그먼트 검증 · ${result.qa.output.decodedFrames}프레임 · ${result.lineage.transformKind}`);
+  }
   if (command === "list") {
     for (const {kind, slug} of listProjects()) {
       console.log(`${kind.padEnd(12)} ${slug}`);
@@ -302,7 +354,7 @@ async function main([command, ...args]) {
 }
 main(process.argv.slice(2)).catch(error => {
   const missingPackage = error.code === "MODULE_NOT_FOUND" || (error.code === "ENOENT" && error.path?.includes("node_modules"));
-  if (["preflight", "narrate", "repair", "place-sequence"].includes(process.argv[2]) && process.argv.includes("--json", 3)) {
+  if (["preflight", "narrate", "repair", "place-sequence", "render-segmented"].includes(process.argv[2]) && process.argv.includes("--json", 3)) {
     const fallbackCode = process.argv[2] === "preflight" ? "PREFLIGHT_FAILED" : "COMMAND_FAILED";
     console.error(JSON.stringify({
       code: error instanceof PlanError ? error.code : fallbackCode, message: error.message, ...error.details,
