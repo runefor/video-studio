@@ -40,6 +40,11 @@ const usage = `npm run studio -- make "프롬프트" [--engine ffmpeg|hyperframe
                           [--mode native|fps-convert|interpolate] [--interpolator mci|blend|<tool>]
                           [--upscale none|lanczos|bicubic] [--max-segment-frames <N>] [--max-segment-mb <MiB>]
                           [--no-resplit] [--compare-modes] [--out <폴더>] [--json]
+                  markers map <spec.json> --out <dir> [--fps <num|num/den>] [--json]
+                  markers analyze <audio.wav> --out <spec.json> --audio-source <출처> --audio-license <라이선스>
+                          [--id <id>] [--source-id <id>] [--threshold <0.05..1>] [--min-gap <sec>] [--json]
+                  markers compare <spec.json> --out <dir> [--engine ffmpeg|motion] [--width <px>] [--height <px>]
+                          [--fps <num|num/den>] [--audio <audio.wav> --audio-source <출처> --audio-license <라이선스>] [--json]
                   new hyperframes <slug> [init options]`;
 const string = {type: "string"};
 const techniqueOptions = {param: {type: "string", multiple: true}, from: string, to: string};
@@ -94,6 +99,70 @@ async function main([command, ...args]) {
       editingPolicy: values["editing-policy"],
     });
     return console.log(JSON.stringify(result, null, 2));
+  }
+  if (command === "markers") {
+    const [sub, ...rest] = args;
+    const {mkdirSync, writeFileSync} = await import("node:fs");
+    const {resolve, join} = await import("node:path");
+    if (sub === "map") {
+      const {positionals, values} = parseArgs({args: rest, allowPositionals: true, options: {
+        out: string, fps: string, json: {type: "boolean"},
+      }});
+      if (positionals.length !== 1 || !values.out?.trim()) throw new Error(usage);
+      const spec = JSON.parse(readFileSync(positionals[0], "utf8"));
+      const {mapAudioMarkersToTimeline} = await import("./audio-markers.mjs");
+      const {markersBytes, plan} = mapAudioMarkersToTimeline(spec, {fps: values.fps});
+      const outDir = resolve(values.out);
+      mkdirSync(outDir, {recursive: true});
+      writeFileSync(join(outDir, "markers.json"), markersBytes);
+      writeFileSync(join(outDir, "markers-plan.json"), JSON.stringify(plan, null, 2) + "\n");
+      return console.log(values.json ? JSON.stringify(plan, null, 2) :
+        `${join(outDir, "markers.json")}\n  confirmed ${plan.confirmed.length} · trimmed ${plan.trimmedOut.length} · unrepresentable ${plan.unrepresentable.length}`);
+    }
+    if (sub === "analyze") {
+      const {positionals, values} = parseArgs({args: rest, allowPositionals: true, options: {
+        out: string, "audio-source": string, "audio-license": string,
+        id: string, "source-id": string, threshold: string, "min-gap": string, json: {type: "boolean"},
+      }});
+      if (positionals.length !== 1 || !values.out?.trim()) throw new Error(usage);
+      const {analyzeWavAudioMarkers} = await import("./audio-markers.mjs");
+      const wavBytes = readFileSync(positionals[0]);
+      const spec = analyzeWavAudioMarkers(wavBytes, {
+        id: values.id,
+        sourceId: values["source-id"],
+        audioSource: values["audio-source"],
+        audioLicense: values["audio-license"],
+        threshold: values.threshold !== undefined ? Number(values.threshold) : undefined,
+        minGapSeconds: values["min-gap"] !== undefined ? Number(values["min-gap"]) : undefined,
+      });
+      const outPath = resolve(values.out);
+      writeFileSync(outPath, JSON.stringify(spec, null, 2) + "\n");
+      return console.log(values.json ? JSON.stringify(spec, null, 2) :
+        `${outPath}\n  onsets ${spec.cues.length} · regime ${spec.analyzer.config.tempoRegime}`);
+    }
+    if (sub === "compare") {
+      const {positionals, values} = parseArgs({args: rest, allowPositionals: true, options: {
+        out: string, engine: string, width: string, height: string, fps: string,
+        audio: string, "audio-source": string, "audio-license": string, json: {type: "boolean"},
+      }});
+      if (positionals.length !== 1 || !values.out?.trim()) throw new Error(usage);
+      const spec = JSON.parse(readFileSync(positionals[0], "utf8"));
+      const {compareAudioMarkerRender} = await import("./audio-markers.mjs");
+      const {outDir, report} = await compareAudioMarkerRender({
+        spec,
+        outDir: values.out,
+        engine: values.engine ?? "ffmpeg",
+        width: values.width !== undefined ? Number(values.width) : undefined,
+        height: values.height !== undefined ? Number(values.height) : undefined,
+        fps: values.fps,
+        audioPath: values.audio,
+        audioSource: values["audio-source"],
+        audioLicense: values["audio-license"],
+      });
+      return console.log(values.json ? JSON.stringify(report, null, 2) :
+        `${outDir}\n  changed frames ${report.changedFrames} · repeat identical ${report.repeatRenderIdentical}`);
+    }
+    throw new Error(usage);
   }
   if (command === "place-sequence") {
     const {positionals, values} = parseArgs({args, allowPositionals: true, options: {
@@ -384,7 +453,7 @@ async function main([command, ...args]) {
 }
 main(process.argv.slice(2)).catch(error => {
   const missingPackage = error.code === "MODULE_NOT_FOUND" || (error.code === "ENOENT" && error.path?.includes("node_modules"));
-  if (["preflight", "narrate", "repair", "place-sequence", "render-segmented", "render-motion"].includes(process.argv[2]) && process.argv.includes("--json", 3)) {
+  if (["preflight", "narrate", "repair", "place-sequence", "render-segmented", "render-motion", "markers"].includes(process.argv[2]) && process.argv.includes("--json", 3)) {
     const fallbackCode = process.argv[2] === "preflight" ? "PREFLIGHT_FAILED" : "COMMAND_FAILED";
     console.error(JSON.stringify({
       code: error instanceof PlanError ? error.code : fallbackCode, message: error.message, ...error.details,
