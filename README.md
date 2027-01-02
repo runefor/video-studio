@@ -24,7 +24,7 @@ The editable plan is `private/starter-01/video.json` and the caption table is `p
 - Use [Korean narration and timed captions](docs/guide.ko.md#한국어-내레이션과-자막) to render reusable narrated scenes as MP4.
 
 - Run `node scripts/studio.mjs make "15-second product teaser" --slug video-02 --media "./footage"` to produce two previews from local footage. The comparison page supplies the ID for `node scripts/studio.mjs choose video-02 B --id "<comparison ID>"`. Run `compare video-02` again after changing the plan, copy or media.
-- After `npm ci`, use `npm run studio -- list` to find native projects. For a prompt project, append `--engine hyperframes` to the render command and set up a local browser first. See [engine prerequisites and smoke tests](docs/local-verification.md).
+- After `npm ci`, use `npm run studio -- list` to find native projects. For a prompt project, append `--engine hyperframes` to the render command and set up a local browser first. Use `render-motion` for the pinned Motion `0.2.0` SDK CLI (`render-result/1` + optional `derivation/1` and Editing `strict-handoff/1` check), and `markers map|analyze|compare` for optional exact-rational audio-marker timelines. See [engine prerequisites and smoke tests](docs/local-verification.md).
 - Run `npm run verify` for the source checks and `npm run ci:local` for clean dependency installation and a synthetic export. See [CONTRIBUTING.md](CONTRIBUTING.md) for changes and [SECURITY.md](SECURITY.md) for private reporting.
 
 ## Licensing

@@ -175,3 +175,43 @@ test("Editing's verify-asset accepts the bundle and rejects a tampered copy", {s
   await appendFile(join(tampered, "asset.mov"), "x");
   assert.throws(() => verifyEditingBundle(tampered), error => error.code === "verification" && error.exitCode === 6);
 });
+
+test("deliver --target render-result --verify-editing fails closed without --derive-mov or VIDEO_EDITING_HOME", {skip: !haveFFmpeg}, async t => {
+  const {cwd, run} = await workspace(t);
+  await run("make", "handoff check", "--slug", "handoff-rr", "--fps", "25", "--seconds", "1", "--format", "square", "--draft");
+  await assert.rejects(run("deliver", "handoff-rr", "--target", "render-result", "--verify-editing"), /requires --derive-mov/);
+  await assert.rejects(run("deliver", "handoff-rr", "--target", "render-result", "--derive-mov", "--verify-editing"), /VIDEO_EDITING_HOME/);
+  assert.equal(await stat(join(cwd, "out")).catch(() => null), null);
+});
+
+test("Editing's verify-result accepts Studio render-result/1 + derivation/1 under strict-handoff/1", {
+  skip: !(haveFFmpeg && editingHome),
+}, async t => {
+  const {cwd, run} = await workspace(t, {VIDEO_EDITING_HOME: editingHome});
+  const {verifyEditingRenderResult} = await import("./deliver.mjs");
+  await run("make", "handoff check", "--slug", "handoff-rr", "--fps", "25", "--seconds", "1", "--format", "square", "--draft");
+  const validBg = encodeCanonicalPng({
+    width: 4, height: 4, rgba: false,
+    scanlines: Buffer.from(Array.from({length: 4}, () => [0, ...Array(12).fill(40)]).flat()),
+  });
+  await writeFile(join(cwd, "public/handoff-rr/bg.png"), validBg);
+  await writeFile(join(cwd, "private/handoff-rr/video.json"), JSON.stringify({
+    schemaVersion: 1, seed: 3, slug: "handoff-rr", engine: "ffmpeg", format: "square", style: "cinema", fps: 25,
+    scenes: [{id: "scene-1", kind: "image", image: "bg.png", frames: 12}],
+  }, null, 2) + "\n");
+
+  const {stdout} = await run("deliver", "handoff-rr", "--target", "render-result", "--derive-mov", "--verify-editing", "--editing-policy", "strict-handoff/1");
+  const result = JSON.parse(stdout);
+  assert.equal(result.editing, "ok");
+  assert.equal(result.editingPolicy, "strict-handoff/1");
+  const report = JSON.parse(await readFile(result.editingReport, "utf8"));
+  assert.deepEqual(report.checks, {media: "pass", integrity: "pass", inputBinding: "pass", origin: "pass"});
+
+  const tampered = join(cwd, "tampered-rr");
+  await cp(result.bundle, tampered, {recursive: true});
+  await appendFile(join(tampered, "movie.mov"), "x");
+  assert.throws(
+    () => verifyEditingRenderResult({bundleDir: tampered, reportPath: join(cwd, "tampered-report.json"), policy: "media-inspection/1"}),
+    error => error.code === "verification" && error.exitCode === 6,
+  );
+});

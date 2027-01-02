@@ -25,17 +25,26 @@ const usage = `npm run studio -- make "프롬프트" [--engine ffmpeg|hyperframe
                         [--use-case <게시처>] [--swaps <swaps.json>] [--allow-download]
                   verify <slug> [--engine <engine>] [--json]
                   receive-motion <Motion 결과 폴더> --out <새 폴더>
+                  render-motion <manifest.json> --out <새 폴더> [--profile png-sequence-rgba/1|png-sequence-rgb/1]
+                                [--job-id <id>] [--concurrency <1..16>] [--derive-mov]
+                                [--verify-editing] [--editing-policy strict-handoff/1|media-inspection/1] [--json]
                   place-sequence <slug> <장면 번호> <시퀀스 폴더> [--verification <verification.json> | --no-verification]
                                  [--overlay [--id <ID>] [--from <초>] [--to <초>] [--opacity <0~1>]] [--json]
                   techniques [--engine <engine>]
                   preflight <slug> [--engine <engine>] [--json] | migrate <slug>
                   list | preview <slug> [--engine <engine>] | render <slug> [engine options]
                   deliver <slug> --target editing|render-result [--engine ffmpeg|hyperframes]
-                          [--profile png-sequence-rgb/1|png-sequence-rgba/1] [--derive-mov] [--out <폴더>] [--no-verify]
+                          [--profile png-sequence-rgb/1|png-sequence-rgba/1] [--derive-mov]
+                          [--verify-editing] [--editing-policy strict-handoff/1|media-inspection/1] [--out <폴더>] [--no-verify]
                   render-segmented <slug> [--fps 25|30|60] [--width <px> --height <px> | --4k]
                           [--mode native|fps-convert|interpolate] [--interpolator mci|blend|<tool>]
                           [--upscale none|lanczos|bicubic] [--max-segment-frames <N>] [--max-segment-mb <MiB>]
                           [--no-resplit] [--compare-modes] [--out <폴더>] [--json]
+                  markers map <spec.json> --out <dir> [--fps <num|num/den>] [--json]
+                  markers analyze <audio.wav> --out <spec.json> --audio-source <출처> --audio-license <라이선스>
+                          [--id <id>] [--source-id <id>] [--threshold <0.05..1>] [--min-gap <sec>] [--json]
+                  markers compare <spec.json> --out <dir> [--engine ffmpeg|motion] [--width <px>] [--height <px>]
+                          [--fps <num|num/den>] [--audio <audio.wav> --audio-source <출처> --audio-license <라이선스>] [--json]
                   new hyperframes <slug> [init options]`;
 const string = {type: "string"};
 const techniqueOptions = {param: {type: "string", multiple: true}, from: string, to: string};
@@ -70,6 +79,90 @@ async function main([command, ...args]) {
     if (positionals.length !== 1 || !values.out?.trim()) throw new Error(usage);
     const {receiveMotionResult} = await import("./motion-result.mjs");
     return console.log(await receiveMotionResult(positionals[0], values.out));
+  }
+  if (command === "render-motion") {
+    const {positionals, values} = parseArgs({args, allowPositionals: true, options: {
+      out: string, profile: string, "job-id": string, concurrency: string,
+      "derive-mov": {type: "boolean"}, "verify-editing": {type: "boolean"},
+      "editing-policy": string, json: {type: "boolean"},
+    }});
+    if (positionals.length !== 1 || !values.out?.trim()) throw new Error(usage);
+    const {renderMotionProject} = await import("./motion-cli.mjs");
+    const result = await renderMotionProject({
+      manifestPath: positionals[0],
+      outDir: values.out,
+      profile: values.profile,
+      jobId: values["job-id"],
+      concurrency: values.concurrency !== undefined ? Number(values.concurrency) : undefined,
+      deriveMov: Boolean(values["derive-mov"]),
+      verifyEditing: Boolean(values["verify-editing"]),
+      editingPolicy: values["editing-policy"],
+    });
+    return console.log(JSON.stringify(result, null, 2));
+  }
+  if (command === "markers") {
+    const [sub, ...rest] = args;
+    const {mkdirSync, writeFileSync} = await import("node:fs");
+    const {resolve, join} = await import("node:path");
+    if (sub === "map") {
+      const {positionals, values} = parseArgs({args: rest, allowPositionals: true, options: {
+        out: string, fps: string, json: {type: "boolean"},
+      }});
+      if (positionals.length !== 1 || !values.out?.trim()) throw new Error(usage);
+      const spec = JSON.parse(readFileSync(positionals[0], "utf8"));
+      const {mapAudioMarkersToTimeline} = await import("./audio-markers.mjs");
+      const {markersBytes, plan} = mapAudioMarkersToTimeline(spec, {fps: values.fps});
+      const outDir = resolve(values.out);
+      mkdirSync(outDir, {recursive: true});
+      writeFileSync(join(outDir, "markers.json"), markersBytes);
+      writeFileSync(join(outDir, "markers-plan.json"), JSON.stringify(plan, null, 2) + "\n");
+      return console.log(values.json ? JSON.stringify(plan, null, 2) :
+        `${join(outDir, "markers.json")}\n  confirmed ${plan.confirmed.length} · trimmed ${plan.trimmedOut.length} · unrepresentable ${plan.unrepresentable.length}`);
+    }
+    if (sub === "analyze") {
+      const {positionals, values} = parseArgs({args: rest, allowPositionals: true, options: {
+        out: string, "audio-source": string, "audio-license": string,
+        id: string, "source-id": string, threshold: string, "min-gap": string, json: {type: "boolean"},
+      }});
+      if (positionals.length !== 1 || !values.out?.trim()) throw new Error(usage);
+      const {analyzeWavAudioMarkers} = await import("./audio-markers.mjs");
+      const wavBytes = readFileSync(positionals[0]);
+      const spec = analyzeWavAudioMarkers(wavBytes, {
+        id: values.id,
+        sourceId: values["source-id"],
+        audioSource: values["audio-source"],
+        audioLicense: values["audio-license"],
+        threshold: values.threshold !== undefined ? Number(values.threshold) : undefined,
+        minGapSeconds: values["min-gap"] !== undefined ? Number(values["min-gap"]) : undefined,
+      });
+      const outPath = resolve(values.out);
+      writeFileSync(outPath, JSON.stringify(spec, null, 2) + "\n");
+      return console.log(values.json ? JSON.stringify(spec, null, 2) :
+        `${outPath}\n  onsets ${spec.cues.length} · regime ${spec.analyzer.config.tempoRegime}`);
+    }
+    if (sub === "compare") {
+      const {positionals, values} = parseArgs({args: rest, allowPositionals: true, options: {
+        out: string, engine: string, width: string, height: string, fps: string,
+        audio: string, "audio-source": string, "audio-license": string, json: {type: "boolean"},
+      }});
+      if (positionals.length !== 1 || !values.out?.trim()) throw new Error(usage);
+      const spec = JSON.parse(readFileSync(positionals[0], "utf8"));
+      const {compareAudioMarkerRender} = await import("./audio-markers.mjs");
+      const {outDir, report} = await compareAudioMarkerRender({
+        spec,
+        outDir: values.out,
+        engine: values.engine ?? "ffmpeg",
+        width: values.width !== undefined ? Number(values.width) : undefined,
+        height: values.height !== undefined ? Number(values.height) : undefined,
+        fps: values.fps,
+        audioPath: values.audio,
+        audioSource: values["audio-source"],
+        audioLicense: values["audio-license"],
+      });
+      return console.log(values.json ? JSON.stringify(report, null, 2) :
+        `${outDir}\n  changed frames ${report.changedFrames} · repeat identical ${report.repeatRenderIdentical}`);
+    }
+    throw new Error(usage);
   }
   if (command === "place-sequence") {
     const {positionals, values} = parseArgs({args, allowPositionals: true, options: {
@@ -268,12 +361,18 @@ async function main([command, ...args]) {
   }
   if (command === "deliver") {
     const {values, positionals} = parseArgs({args, allowPositionals: true, options: {
-      target: string, engine: string, profile: string, "derive-mov": {type: "boolean"}, out: string, "no-verify": {type: "boolean"},
+      target: string, engine: string, profile: string, "derive-mov": {type: "boolean"},
+      "verify-editing": {type: "boolean"}, "editing-policy": string,
+      out: string, "no-verify": {type: "boolean"},
     }});
     if (positionals.length !== 1 || !values.target) throw new Error(usage);
     const {deliver} = await import("./deliver.mjs");
     const result = await deliver(findProject(positionals[0]), {
-      ...values, deriveMov: Boolean(values["derive-mov"]), verify: !values["no-verify"],
+      ...values,
+      deriveMov: Boolean(values["derive-mov"]),
+      verifyEditing: Boolean(values["verify-editing"]),
+      editingPolicy: values["editing-policy"],
+      verify: !values["no-verify"],
     });
     if (values.target === "editing" && !result.verified) {
       console.error("unverified: Editing verify-asset was skipped (--no-verify)");
@@ -354,7 +453,7 @@ async function main([command, ...args]) {
 }
 main(process.argv.slice(2)).catch(error => {
   const missingPackage = error.code === "MODULE_NOT_FOUND" || (error.code === "ENOENT" && error.path?.includes("node_modules"));
-  if (["preflight", "narrate", "repair", "place-sequence", "render-segmented"].includes(process.argv[2]) && process.argv.includes("--json", 3)) {
+  if (["preflight", "narrate", "repair", "place-sequence", "render-segmented", "render-motion", "markers"].includes(process.argv[2]) && process.argv.includes("--json", 3)) {
     const fallbackCode = process.argv[2] === "preflight" ? "PREFLIGHT_FAILED" : "COMMAND_FAILED";
     console.error(JSON.stringify({
       code: error instanceof PlanError ? error.code : fallbackCode, message: error.message, ...error.details,
